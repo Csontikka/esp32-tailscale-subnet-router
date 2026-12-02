@@ -6,6 +6,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.43] — 2026-12-02
+
+A follow-up to 0.1.42 in microlink's home relay region choice, found by the esphome-tailscale project: a region already in use was kept after the control plane started to mark it as one to avoid. Device-tested before tagging on the WiFi-only reference router: manual OTA; the 0.1.42 region checks again (first pick, override off, two control reconnects); a 4-minute tunnel soak through rekeys; a reboot; a dead-peer re-handshake; six forced uplink roams with the heap flat; an official client using the router as exit node; using an exit node from an AP client. The fix itself was shown with a test-only build that marks the region in use in every later relay map, against the same hook on the 0.1.42 code. Not covered by a device test: a region whose nodes turn STUN-only, the announcement of a replacement region, and Headscale.
+
 ### Fixed
 - **A home relay region that the control plane starts to mark as one to avoid is given up** (microlink; ported from esphome-tailscale). 0.1.42 stopped picking such regions, and regions with only STUN nodes, but the region already in use was not checked: the new measurement ran, and the rule that keeps the region in use unless another is clearly faster held on to it until the next restart. The region in use now has to pass the same check. Reproduced on the reference router with a test build that marks the region in use in every later relay map: 0.1.42 stayed on it, the fixed build moves to the fastest region and the relay connection follows.
 - **A replacement home region is announced right away** (microlink; ported from esphome-tailscale). When the home region is not in the relay map and the relay connection falls back to another region, the new region goes out with the next Hostinfo instead of waiting for an endpoint change to carry it. The log line for this is a warning only when the missing region was configured.
