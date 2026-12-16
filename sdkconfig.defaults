@@ -295,3 +295,14 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # requirement for encrypted-backup; that's now satisfied by SJCL inlined
 # into the SPA (vendor/sjcl.min.js, injected by gen_index_html_gz.py).
 # The mbedTLS X509 cert-write flags are dropped with it.
+
+# --- HTTP request header size (issue #25) ----------------------------------
+# One limit for all request headers of a request together. A Chrome request
+# to the web UI is about 670-730 B (session cookie, Origin, Referer, client
+# hints), more with other cookies the browser holds for the same address
+# (192.168.4.1 is a common router address). ESP-IDF's default is 512 up to
+# v5.4 and 1024 from v5.5, and the platform range in platformio.ini allows
+# both, so a build from source could answer "431 Header fields are too long"
+# where the release binary did not. Set here so every build has the same,
+# roomier limit.
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048

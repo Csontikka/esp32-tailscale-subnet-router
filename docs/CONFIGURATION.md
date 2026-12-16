@@ -11,7 +11,7 @@ pending reboot when so).
 
 | Field | Meaning |
 |---|---|
-| **Hostname** | Name advertised on the uplink network (DHCP/mDNS). |
+| **Hostname** | Name sent to the uplink network's DHCP server. The device does not answer mDNS (`.local`) queries. |
 | **DNS mapping TTL override** | `0` = off. Overrides the TTL the device applies to DNS-learned routes, for roaming continuity. |
 
 ## Network → Uplink networks (STA)

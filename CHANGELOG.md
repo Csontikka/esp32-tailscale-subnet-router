@@ -6,6 +6,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+- **Web UI requests with long headers are no longer refused with "431 Header fields are too long"** (#25, reported by NHKirst). All headers of a request share one limit. It was whatever the ESP-IDF version of the build defaulted to: 1024 B in the release binaries, 512 B in a build from source with an older ESP-IDF, where an ordinary browser request to save settings could exceed it. A Chrome request is about 670–730 B, and more when the browser holds other cookies for the same address. The limit is now 2048 B in every build.
+
+### Documentation
+- Configuration guide: the hostname is sent to the uplink's DHCP server only; the device does not answer mDNS queries (#25).
+
 ## [0.1.44] — 2026-12-16
 
 A fix in microlink's NAT detection, found by the esphome-tailscale project: every start on a relay map with several regions reported the NAT as symmetric, and the first endpoint sent to the peers could carry the wrong port. Device-tested before tagging on the WiFi-only reference router, behind a NAT that rewrites the port: two starts of 0.1.43 against three of the fixed build, with the NAT type and the endpoints checked in the Tailscale API as well; manual OTA; the home relay region checks of 0.1.42; a 4-minute tunnel soak through rekeys; a reboot; a dead-peer re-handshake; six forced uplink roams with the heap flat; an official client using the router as exit node; using an exit node from an AP client. Not covered by a device test: a NAT that really is symmetric, and Headscale.
