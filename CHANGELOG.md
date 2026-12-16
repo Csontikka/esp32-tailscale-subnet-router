@@ -6,6 +6,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.44] — 2026-12-16
+
+A fix in microlink's NAT detection, found by the esphome-tailscale project: every start on a relay map with several regions reported the NAT as symmetric, and the first endpoint sent to the peers could carry the wrong port. Device-tested before tagging on the WiFi-only reference router, behind a NAT that rewrites the port: two starts of 0.1.43 against three of the fixed build, with the NAT type and the endpoints checked in the Tailscale API as well; manual OTA; the home relay region checks of 0.1.42; a 4-minute tunnel soak through rekeys; a reboot; a dead-peer re-handshake; six forced uplink roams with the heap flat; an official client using the router as exit node; using an exit node from an AP client. Not covered by a device test: a NAT that really is symmetric, and Headscale.
+
+### Fixed
+- **The NAT type is no longer misreported as symmetric** (microlink; ported from esphome-tailscale). The relay region measurement stored the public IP it saw without a port, so the first answer of the real STUN probe was taken for a second mapping and compared with port 0 ("Symmetric NAT detected: port 0 vs 25180" in the log). The control plane was then told for the rest of the run that the mapping varies by destination, and the first endpoint announcement could go out as the public IP with the local port, which is wrong behind a NAT that rewrites ports. The measurement no longer records an address; the STUN probe sent from the tunnel's own socket is the only source of the public endpoint.
+
+### Documentation
+- README: the known limitations now say that tunnels use the standard WireGuard handshake, without the post-quantum key exchange of Tailscale 1.106 and later. With Headscale, clients on 1.106 or later need server version 0.29.8 or later to reach this device.
+
 ## [0.1.43] — 2026-12-02
 
 A follow-up to 0.1.42 in microlink's home relay region choice, found by the esphome-tailscale project: a region already in use was kept after the control plane started to mark it as one to avoid. Device-tested before tagging on the WiFi-only reference router: manual OTA; the 0.1.42 region checks again (first pick, override off, two control reconnects); a 4-minute tunnel soak through rekeys; a reboot; a dead-peer re-handshake; six forced uplink roams with the heap flat; an official client using the router as exit node; using an exit node from an AP client. The fix itself was shown with a test-only build that marks the region in use in every later relay map, against the same hook on the 0.1.42 code. Not covered by a device test: a region whose nodes turn STUN-only, the announcement of a replacement region, and Headscale.
