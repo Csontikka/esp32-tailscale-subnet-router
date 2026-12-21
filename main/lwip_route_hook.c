@@ -397,9 +397,12 @@ static TickType_t s_save_retry_at = 0;
 static tailscale_accepted_route_t s_save_routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
 static int s_save_count = 0;
 static volatile bool s_save_busy = false;
-/* Set by lwip_route_hook_forget_routes(): the table of this boot belongs to an
- * identity or key that is being replaced, so the only table to keep is none. */
+/* Set by lwip_route_hook_forget_routes(): the table of the running instance
+ * belongs to an identity or key that is being replaced, so the only table to
+ * keep is none. Lifted by the first full netmap of a later lifecycle
+ * generation, which is the new identity's own table. */
 static volatile bool s_save_frozen = false;
+static volatile uint32_t s_frozen_generation = 0;
 
 /* Held across every NVS write of the table and the bookkeeping after it, so
  * an erase cannot land between a save's write and its record, or before a
@@ -542,6 +545,8 @@ static void load_saved_routes(void)
 
 void lwip_route_hook_forget_routes(void)
 {
+    s_frozen_generation = tailscale_lifecycle_generation();
+    __sync_synchronize();
     s_save_frozen = true;
     /* A save under way finishes first; one queued behind sees the freeze.
      * A failed erase leaves the count at -1, and the supervisor erases again. */
@@ -680,6 +685,10 @@ static void route_supervisor_task(void *arg)
          * it, so the table read below already holds the one counted here. */
         bool live = ml && microlink_netmaps_applied(ml) > 0;
         __sync_synchronize();
+        if (live && s_save_frozen && generation != s_frozen_generation) {
+            s_save_frozen = false;
+            ESP_LOGI(TAG, "Saving accepted routes again: first netmap after the identity change");
+        }
         int peer_n = ml ? microlink_get_peer_count(ml) : 0;
         for (int i = 0; i < peer_n; i++) {
             microlink_peer_info_t pi;
