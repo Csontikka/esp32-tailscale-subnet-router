@@ -2853,6 +2853,7 @@ static esp_err_t tailscale_save_handler(httpd_req_t *req)
         if (cJSON_IsBool(enabled)) {
             nvs_save_int("ts_enabled", cJSON_IsTrue(enabled) ? 1 : 0);
         }
+        if (cJSON_IsString(cJSON_GetObjectItem(s, "auth_key"))) lwip_route_hook_forget_routes();
         save_str_if_present(s, "auth_key",         "ts_authkey");
         save_str_if_present(s, "hostname",         "ts_hostname");
         save_str_if_present(s, "login_server",     "ts_login");
@@ -3001,6 +3002,7 @@ static esp_err_t tailscale_reset_identity_handler(httpd_req_t *req)
 {
     if (require_auth(req) != ESP_OK) return ESP_FAIL;
     esp_err_t err = microlink_factory_reset();
+    lwip_route_hook_forget_routes();
     httpd_resp_set_type(req, "application/json");
     if (err != ESP_OK) {
         char resp[64];
@@ -3802,6 +3804,7 @@ static esp_err_t system_secrets_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    if (cJSON_IsString(cJSON_GetObjectItem(root, "auth_key"))) lwip_route_hook_forget_routes();
     save_str_if_present(root, "auth_key",    "ts_authkey");
     save_str_if_present(root, "ap_password", "ap_passwd");
 

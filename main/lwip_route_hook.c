@@ -149,8 +149,7 @@ static struct netif *find_onlink_netif(uint32_t dst_hbo)
 static uint32_t s_peer_ips[CONFIG_ML_MAX_PEERS];
 static int      s_peer_ip_count = 0;
 
-/* Without a tunnel netif and without a peer list any address could be a peer,
- * so the answer is yes: that keeps tailnet traffic off a foreign network. */
+/* True if dst is a peer the tunnel or the published peer list knows. */
 static bool is_tailnet_peer(uint32_t dst_hbo)
 {
     uint32_t dst_nbo = lwip_htonl(dst_hbo);
@@ -161,9 +160,7 @@ static bool is_tailnet_peer(uint32_t dst_hbo)
     for (int i = 0; i < s_peer_ip_count; i++) {
         if (s_peer_ips[i] == dst_nbo) return true;
     }
-    /* With a tunnel, an empty list is a tailnet without peers; without one
-     * it is unknown. */
-    return !wg && s_peer_ip_count == 0;
+    return false;
 }
 
 /* The subnet route a peer advertises for dst, or NULL. */
@@ -202,8 +199,9 @@ static struct netif *cgnat_local_exception(uint32_t dst_hbo, const char **why)
     ip4_addr_t dst;
     dst.addr = lwip_htonl(dst_hbo);
 
-    /* An unknown peer list (is_tailnet_peer() says yes to everything) must not
-     * cost the uplink its own gateway and resolver. */
+    /* With neither a tunnel nor a peer list, no peer is known: the exceptions
+     * below still let the uplink keep its own subnet, resolver and DHCP
+     * server, and every other CGNAT address goes to the tunnel. */
     bool peers_known = find_wg_netif() != NULL || s_peer_ip_count > 0;
     if (peers_known && is_tailnet_peer(dst_hbo)) return NULL;
 
@@ -355,9 +353,9 @@ typedef struct {
     bool peers_ok;       /* replace the peer snapshot */
 } supervisor_routes_t;
 
-/* What a pass of the supervisor may replace. A session is live once it has
- * been connected for two passes of its own lifecycle generation: one extra
- * pass lets the first netmap reach the peer table. Before that, peers come
+/* What a pass of the supervisor may replace. A session is live once its
+ * microlink instance has applied a full netmap to the peer table (a new
+ * lifecycle generation is a new instance, which starts at zero). Before that, peers come
  * from the NVS cache, which holds no routes, or not at all (the netmap of a
  * reconnect can arrive with no peers yet), so an empty list or an empty route
  * table only means "not known yet" and must not replace the last one. */
@@ -394,6 +392,9 @@ static int s_saved_count = 0;
 static tailscale_accepted_route_t s_save_routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
 static int s_save_count = 0;
 static volatile bool s_save_busy = false;
+/* Set by lwip_route_hook_forget_routes(): the table of this boot belongs to an
+ * identity or key that is being replaced, so it is not saved again. */
+static volatile bool s_save_frozen = false;
 
 static bool routes_equal(const tailscale_accepted_route_t *a, int na,
                          const tailscale_accepted_route_t *b, int nb)
@@ -434,12 +435,15 @@ static void save_routes_task(void *arg)
 
 static void save_routes_if_changed(const supervisor_routes_t *s)
 {
-    if (s_save_busy || routes_equal(s->routes, s->count, s_saved_routes, s_saved_count))
+    if (s_save_frozen || s_save_busy ||
+        routes_equal(s->routes, s->count, s_saved_routes, s_saved_count))
         return;
     memcpy(s_save_routes, s->routes, sizeof s_save_routes);
     s_save_count = s->count;
     s_save_busy = true;
-    if (xTaskCreate(save_routes_task, "rt_save", 3072, NULL, 3, NULL) != pdPASS) {
+    /* 4096 B: nvs_commit plus the log chain on failure; the supervisor once
+     * overflowed 3072 B with less. */
+    if (xTaskCreate(save_routes_task, "rt_save", 4096, NULL, 3, NULL) != pdPASS) {
         s_save_busy = false;
     }
 }
@@ -452,7 +456,14 @@ static void routes_publish(supervisor_routes_t *s, bool live)
 {
     routes_decide(s, live);
     tcpip_callback_wait(publish_routes_cb, s);
-    if (s->routes_ok && tailscale_accept_routes) save_routes_if_changed(s);
+    /* With accept-routes off the snapshot holds no routes: the saved table
+     * is erased, so a later boot does not hold routes nobody accepts. */
+    if (!tailscale_accept_routes) {
+        static const supervisor_routes_t none;
+        save_routes_if_changed(&none);
+    } else if (s->routes_ok) {
+        save_routes_if_changed(s);
+    }
 }
 
 static void load_saved_routes(void)
@@ -472,6 +483,21 @@ static void load_saved_routes(void)
     tcpip_callback_wait(publish_routes_cb, &boot);
     ESP_LOGI(TAG, "%d accepted route(s) from the last session held until the first netmap",
              boot.count);
+}
+
+void lwip_route_hook_forget_routes(void)
+{
+    s_save_frozen = true;
+    for (int i = 0; i < 50 && s_save_busy; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        esp_err_t err = nvs_erase_key(h, ACCEPTED_ROUTES_NVS_KEY);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+        if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND)
+            ESP_LOGW(TAG, "erasing saved accepted routes failed: %s", esp_err_to_name(err));
+    }
+    s_saved_count = 0;
 }
 
 /* The library queues its PCB update rather than waiting for execution.
@@ -517,12 +543,10 @@ static void route_supervisor_task(void *arg)
             continue;
         }
         static uint32_t seen_generation = 0;
-        static int connected_rounds = 0;
         uint32_t generation = tailscale_lifecycle_generation();
         if (generation != seen_generation) {
             s_wg_udp_pinned = false;
             seen_generation = generation;
-            connected_rounds = 0;   /* a new session starts from the NVS cache */
         }
         /* This executes in TCP/IP context with core locking off, or under
          * the core lock with it on. The lease keeps the WG pointer alive. */
@@ -611,8 +635,10 @@ static void route_supervisor_task(void *arg)
                 new_routes.count++;
             }
         }
-        connected_rounds = tailscale_is_connected() ? connected_rounds + 1 : 0;
-        routes_publish(&new_routes, connected_rounds >= 2);
+        /* Live once this session's microlink has applied a full netmap: the
+         * connected state is set when the MapRequest goes out, and until the
+         * netmap is in, the peers are the NVS cache, which holds no routes. */
+        routes_publish(&new_routes, ml && microlink_netmaps_applied(ml) > 0);
         tailscale_lifecycle_release();
 
         vTaskDelay(pdMS_TO_TICKS(2000));
