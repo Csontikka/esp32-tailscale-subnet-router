@@ -1055,11 +1055,12 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
                      "CGNAT (100.64.0.0/10) → WG tunnel (Phase 1.5c built-in)");
             return;
         }
-        if (!src_is_self) {
+        /* With Tailscale off, uplink_forbidden() lets it through: the
+         * router's own packet and that one go on as below. */
+        if (!src_is_self && tailscale_enabled) {
             snprintf(out, out_size, "needs the tunnel, which is down → dropped");
             return;
         }
-        /* The router's own packet: ip4_route() goes on as below. */
     }
 
     /* 1b. Accept-routes table lookup — only kicks in for FORWARDED
@@ -1076,7 +1077,10 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
                 (tailscale_accepted_routes[i].network & mask)) {
                 struct netif *wg = find_wg_netif();
                 if (wg == NULL) {
-                    snprintf(out, out_size, "matches an accepted route, tunnel down → dropped");
+                    /* Same test as the forward path: with Tailscale off it
+                     * leaves by the default route, explained below. */
+                    if (!tailscale_enabled) break;
+                    snprintf(out, out_size, "needs the tunnel, which is down → dropped");
                     return;
                 }
                 name_netif(wg, out_netif, out_netif_size);
