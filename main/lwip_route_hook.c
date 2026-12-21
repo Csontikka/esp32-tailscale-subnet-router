@@ -199,11 +199,10 @@ static struct netif *cgnat_local_exception(uint32_t dst_hbo, const char **why)
     ip4_addr_t dst;
     dst.addr = lwip_htonl(dst_hbo);
 
-    /* With neither a tunnel nor a peer list, no peer is known: the exceptions
-     * below still let the uplink keep its own subnet, resolver and DHCP
-     * server, and every other CGNAT address goes to the tunnel. */
-    bool peers_known = find_wg_netif() != NULL || s_peer_ip_count > 0;
-    if (peers_known && is_tailnet_peer(dst_hbo)) return NULL;
+    /* With neither a tunnel nor a peer list no address is a known peer: the
+     * exceptions below still let the uplink keep its own subnet, resolver and
+     * DHCP server, and every other CGNAT address goes to the tunnel. */
+    if (is_tailnet_peer(dst_hbo)) return NULL;
 
     struct netif *onlink = find_onlink_netif(dst_hbo);
     if (onlink) {
@@ -387,14 +386,29 @@ static void publish_routes_cb(void *ctx)
  * only when it changes. */
 #define ACCEPTED_ROUTES_NVS_KEY "ts_acc_rts"
 
+/* What NVS holds. A count of -1 means a write or erase failed and the state
+ * is unknown: the supervisor tries again after SAVE_RETRY_MS. */
 static tailscale_accepted_route_t s_saved_routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
 static int s_saved_count = 0;
+static TickType_t s_save_retry_at = 0;
+#define SAVE_RETRY_MS 60000
 static tailscale_accepted_route_t s_save_routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
 static int s_save_count = 0;
 static volatile bool s_save_busy = false;
 /* Set by lwip_route_hook_forget_routes(): the table of this boot belongs to an
- * identity or key that is being replaced, so it is not saved again. */
+ * identity or key that is being replaced, so the only table to keep is none. */
 static volatile bool s_save_frozen = false;
+
+/* Held across every NVS write of the table and the bookkeeping after it, so
+ * an erase cannot land between a save's write and its record, or before a
+ * save that was already queued. */
+static SemaphoreHandle_t save_lock(void)
+{
+    static StaticSemaphore_t buf;
+    static SemaphoreHandle_t lock;
+    if (!lock) lock = xSemaphoreCreateMutexStatic(&buf);   /* first call: init */
+    return lock;
+}
 
 static bool routes_equal(const tailscale_accepted_route_t *a, int na,
                          const tailscale_accepted_route_t *b, int nb)
@@ -407,36 +421,50 @@ static bool routes_equal(const tailscale_accepted_route_t *a, int na,
     return true;
 }
 
-/* NVS writes run on an internal-RAM stack: the supervisor's is in PSRAM. */
-static void save_routes_task(void *arg)
+/* Caller holds save_lock(). An empty table erases the key. */
+static void write_saved_routes(const tailscale_accepted_route_t *routes, int count)
 {
-    (void)arg;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
     if (err == ESP_OK) {
-        err = s_save_count > 0
-            ? nvs_set_blob(h, ACCEPTED_ROUTES_NVS_KEY, s_save_routes,
-                           (size_t)s_save_count * sizeof s_save_routes[0])
+        err = count > 0
+            ? nvs_set_blob(h, ACCEPTED_ROUTES_NVS_KEY, routes,
+                           (size_t)count * sizeof routes[0])
             : nvs_erase_key(h, ACCEPTED_ROUTES_NVS_KEY);
         if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
-    if (err != ESP_OK) {
+    if (err == ESP_OK) {
+        if (count > 0) memcpy(s_saved_routes, routes, (size_t)count * sizeof routes[0]);
+        s_saved_count = count;
+    } else {
         ESP_LOGW(TAG, "saving accepted routes failed: %s", esp_err_to_name(err));
+        s_saved_count = -1;
+        s_save_retry_at = xTaskGetTickCount() + pdMS_TO_TICKS(SAVE_RETRY_MS);
     }
-    /* Marked saved even on failure: retrying every pass would only flood the
-     * log; the next change tries again. */
-    memcpy(s_saved_routes, s_save_routes, sizeof s_saved_routes);
-    s_saved_count = s_save_count;
+}
+
+/* NVS writes run on an internal-RAM stack: the supervisor's is in PSRAM. */
+static void save_routes_task(void *arg)
+{
+    (void)arg;
+    xSemaphoreTake(save_lock(), portMAX_DELAY);
+    /* A forget since this save was queued wins. */
+    write_saved_routes(s_save_routes, s_save_frozen ? 0 : s_save_count);
+    xSemaphoreGive(save_lock());
     s_save_busy = false;
     vTaskDelete(NULL);
 }
 
 static void save_routes_if_changed(const supervisor_routes_t *s)
 {
-    if (s_save_frozen || s_save_busy ||
+    static const supervisor_routes_t none;
+    if (s_save_frozen) s = &none;
+    if (s_save_busy ||
         routes_equal(s->routes, s->count, s_saved_routes, s_saved_count))
+        return;
+    if (s_saved_count < 0 && (int32_t)(xTaskGetTickCount() - s_save_retry_at) < 0)
         return;
     memcpy(s_save_routes, s->routes, sizeof s_save_routes);
     s_save_count = s->count;
@@ -488,16 +516,11 @@ static void load_saved_routes(void)
 void lwip_route_hook_forget_routes(void)
 {
     s_save_frozen = true;
-    for (int i = 0; i < 50 && s_save_busy; i++) vTaskDelay(pdMS_TO_TICKS(20));
-    nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
-        esp_err_t err = nvs_erase_key(h, ACCEPTED_ROUTES_NVS_KEY);
-        if (err == ESP_OK) err = nvs_commit(h);
-        nvs_close(h);
-        if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND)
-            ESP_LOGW(TAG, "erasing saved accepted routes failed: %s", esp_err_to_name(err));
-    }
-    s_saved_count = 0;
+    /* A save under way finishes first; one queued behind sees the freeze.
+     * A failed erase leaves the count at -1, and the supervisor erases again. */
+    xSemaphoreTake(save_lock(), portMAX_DELAY);
+    write_saved_routes(NULL, 0);
+    xSemaphoreGive(save_lock());
 }
 
 /* The library queues its PCB update rather than waiting for execution.
@@ -590,6 +613,10 @@ static void route_supervisor_task(void *arg)
                 /* Keep the WG session warm on the chosen exit node — without
                  * this its tailscaled lazy-trims us after ~4 minutes idle. */
                 keepalive_start(tailscale_exit_node_ip);
+            } else {
+                /* No tunnel: the pings would leave by the uplink and show the
+                 * exit node's tailnet address to its operator. */
+                keepalive_stop();
             }
         } else {
             want = s_original_default;
@@ -619,6 +646,13 @@ static void route_supervisor_task(void *arg)
         static supervisor_routes_t new_routes;   /* too big for this stack */
         memset(&new_routes, 0, sizeof new_routes);
         microlink_t *ml = tailscale_get_microlink();
+        /* Live once this session's microlink has applied a full netmap: the
+         * connected state is set when the MapRequest goes out, and until the
+         * netmap is in, the peers are the NVS cache, which holds no routes.
+         * Read before the peer table: wg_mgr counts a netmap after applying
+         * it, so the table read below already holds the one counted here. */
+        bool live = ml && microlink_netmaps_applied(ml) > 0;
+        __sync_synchronize();
         int peer_n = ml ? microlink_get_peer_count(ml) : 0;
         for (int i = 0; i < peer_n; i++) {
             microlink_peer_info_t pi;
@@ -635,10 +669,7 @@ static void route_supervisor_task(void *arg)
                 new_routes.count++;
             }
         }
-        /* Live once this session's microlink has applied a full netmap: the
-         * connected state is set when the MapRequest goes out, and until the
-         * netmap is in, the peers are the NVS cache, which holds no routes. */
-        routes_publish(&new_routes, ml && microlink_netmaps_applied(ml) > 0);
+        routes_publish(&new_routes, live);
         tailscale_lifecycle_release();
 
         vTaskDelay(pdMS_TO_TICKS(2000));
@@ -650,6 +681,7 @@ void lwip_route_hook_init(void)
     static bool started = false;
     if (started) return;
     started = true;
+    (void)save_lock();
     load_saved_routes();
     /* Stack budget: ESP_LOGI uses a 256 B vsnprintf scratch, the peer
      * iteration parks a ~150 B microlink_peer_info_t on the stack, and
@@ -976,10 +1008,17 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
             return;
         }
         struct netif *wg = find_wg_netif();
-        name_netif(wg, out_netif, out_netif_size);
-        snprintf(out, out_size,
-                 "CGNAT (100.64.0.0/10) → WG tunnel (Phase 1.5c built-in)");
-        return;
+        if (wg) {
+            name_netif(wg, out_netif, out_netif_size);
+            snprintf(out, out_size,
+                     "CGNAT (100.64.0.0/10) → WG tunnel (Phase 1.5c built-in)");
+            return;
+        }
+        if (!src_is_self) {
+            snprintf(out, out_size, "needs the tunnel, which is down → dropped");
+            return;
+        }
+        /* The router's own packet: ip4_route() goes on as below. */
     }
 
     /* 1b. Accept-routes table lookup — only kicks in for FORWARDED
