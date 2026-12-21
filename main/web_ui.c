@@ -2745,6 +2745,7 @@ static esp_err_t tailscale_handler(httpd_req_t *req)
     cJSON_AddBoolToObject  (settings, "netcheck_override",       tailscale_netcheck_override != 0);
     cJSON_AddNumberToObject(settings, "netcheck_threshold_ms",   tailscale_netcheck_threshold_ms);
     cJSON_AddBoolToObject  (settings, "lan_bypass",              tailscale_lan_bypass != 0);
+    cJSON_AddBoolToObject  (settings, "pq_hybrid",               tailscale_pq_hybrid != 0);
     cJSON_AddBoolToObject  (settings, "accept_routes",           tailscale_accept_routes != 0);
     cJSON_AddBoolToObject  (settings, "snat_subnet_routes",      tailscale_snat_subnet_routes != 0);
     cJSON_AddBoolToObject  (settings, "advertise_ap",            tailscale_advertise_ap != 0);
@@ -3019,6 +3020,7 @@ static esp_err_t tailscale_save_handler(httpd_req_t *req)
         _TS_REFRESH_NUM ("netcheck_threshold_ms",   tailscale_netcheck_threshold_ms);
         _TS_REFRESH_BOOL("netcheck_override",       tailscale_netcheck_override);
         _TS_REFRESH_BOOL("lan_bypass",              tailscale_lan_bypass);
+        _TS_REFRESH_BOOL("pq_hybrid",               tailscale_pq_hybrid);
         _TS_REFRESH_BOOL("accept_routes",           tailscale_accept_routes);
         _TS_REFRESH_BOOL("snat_subnet_routes",      tailscale_snat_subnet_routes);
         _TS_REFRESH_BOOL("advertise_ap",            tailscale_advertise_ap);
@@ -3038,6 +3040,7 @@ static esp_err_t tailscale_save_handler(httpd_req_t *req)
         const cJSON *bool_keys[][2] = {
             { cJSON_GetObjectItem(s, "netcheck_override"), (void *)"ts_nc_ovr"  },
             { cJSON_GetObjectItem(s, "lan_bypass"),        (void *)"ts_lan_bp"  },
+            { cJSON_GetObjectItem(s, "pq_hybrid"),         (void *)"ts_pq_hyb"  },
             { cJSON_GetObjectItem(s, "accept_routes"),     (void *)"ts_acpt_rt" },
             { cJSON_GetObjectItem(s, "snat_subnet_routes"), (void *)"ts_snat_sr" },
             { cJSON_GetObjectItem(s, "advertise_ap"),      (void *)"ts_adv_ap"  },

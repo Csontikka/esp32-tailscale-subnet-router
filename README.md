@@ -445,13 +445,16 @@ key); disable it for the tailnet or pre-authorize the node.
   sign in: see [Wi-Fi sign-in](docs/CONFIGURATION.md#network--wi-fi-sign-in-hotels-airports).
 - **Tailnet lock unsupported.** Headscale over HTTPS needs a public-CA
   certificate (self-signed is rejected).
-- **No post-quantum key exchange.** Tailscale 1.106 and later add an
-  ML-KEM-768 step to the handshake between two clients that both support
-  it. This firmware does not, so its tunnels use the standard WireGuard
-  handshake; current clients choose that for it on their own. With
-  Headscale this needs version 0.29.8 or later on the server: older
-  versions tell 1.106+ clients that every peer supports the new step,
-  and those clients then cannot connect to this device.
+- **Post-quantum key exchange is experimental and off by default.**
+  Tailscale 1.106 and later add an ML-KEM-768 step to the handshake
+  between two clients that both support it. With **Post-quantum hybrid
+  handshake** turned on (Tailscale settings) this firmware does the same
+  with every peer on 1.106 or later, and keeps the standard WireGuard
+  handshake with older peers. Turned off, all its tunnels use the
+  standard handshake; current clients choose that for it on their own.
+  With Headscale either way needs version 0.29.8 or later on the server:
+  older versions tell 1.106+ clients that every peer supports the new
+  step, and those clients then cannot connect to this device.
 - **2.4 GHz only**, single AP subnet.
 
 ## Telemetry

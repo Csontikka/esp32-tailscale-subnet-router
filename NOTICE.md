@@ -24,6 +24,14 @@ license:
   `external/microlink/components/microlink/components/wireguard_lwip`.
   See that directory's `LICENSE` for the full text and copyright.
 
+## mlkem-native
+
+- ML-KEM-768 (FIPS 203) for the hybrid post-quantum handshake: the C code of
+  [mlkem-native](https://github.com/pq-code-package/mlkem-native) v2.1.0,
+  without its assembly backends, vendored at
+  `external/microlink/components/microlink/components/wireguard_lwip/src/crypto/mlkem`.
+- License: Apache-2.0 OR ISC OR MIT (see `LICENSE` in that directory).
+
 ## ESP-IDF
 
 - **Repository:** https://github.com/espressif/esp-idf

@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+- **Post-quantum hybrid handshake (experimental, off by default).** Tailscale 1.106 adds an ML-KEM-768 key exchange to the WireGuard handshake between two clients that both support it. With **Post-quantum hybrid handshake** turned on (Tailscale settings) the router does the same with every peer on 1.106 or later, and keeps the standard handshake with older peers. A handshake takes 40–60 ms on the ESP32-S3 in place of about 33 ms, and about 19 KB of memory while it runs. As in the official client there is no fallback: the two ends decide from what the control server says about each other. Headscale needs 0.29.8 or later. Takes effect after a restart. (#23)
+
 ### Fixed
 - **Wi-Fi sign-in: a sign-in page that moves to another port is noticed.** The router followed the portal's redirects once. When a later page of the chain moved, for example from port 2050 to 2060, the old port stayed in the list and the page did not load, not even in a new sign-in window. The redirects are now followed on every check while no window is open, and the ports of a chain read to its end replace the old ones. (#30, thanks @tburman)
 

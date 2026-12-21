@@ -28,6 +28,7 @@ extern int32_t tailscale_advertise_exit_node; // 1 = offer this router as an exi
 #define TAILSCALE_MAX_PEERS_LIMIT CONFIG_ML_MAX_PEERS
 extern int32_t tailscale_max_peers;      // Active WG tunnels (microlink default 16, range 1..64)
 extern uint32_t tailscale_exit_node_ip;  // VPN IP (host byte order) of selected exit node; 0 = none
+extern int32_t tailscale_pq_hybrid;               // 1 = hybrid post-quantum WireGuard handshake with peers that support it (experimental, takes effect after a restart)
 extern int32_t tailscale_netcheck_override;       // 1 = the relay region is the one netcheck measures as fastest (replaces the chosen default too), 0 = always stay on default
 extern int32_t tailscale_netcheck_threshold_ms;   // After the first pick: leave the region in use only for one at least this many ms AND a third faster
 extern int32_t tailscale_default_derp_region;     // User-selected home DERP region id (0 = unset → Frankfurt fallback)

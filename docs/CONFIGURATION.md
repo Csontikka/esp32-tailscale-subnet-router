@@ -108,6 +108,7 @@ button.
 | **Exit node** | Route AP-client public traffic through this tailnet exit node. Fails closed if unreachable. |
 | **Max peers** | Upper bound on tracked peers. |
 | **Accept peer subnet routes** | Install routes other nodes advertise. |
+| **Post-quantum hybrid handshake (experimental)** | Off by default. Uses the X25519 + ML-KEM-768 WireGuard handshake of Tailscale 1.106 with every peer that supports it; older peers keep the standard handshake. The two ends decide from what the control server says about each other and there is no fallback, as in the official client. Needs Headscale 0.29.8 or later when self-hosting. Takes effect after a restart. |
 | **LAN bypass when using an exit node** | RFC1918 destinations stay on the local LAN even with an exit node selected. |
 
 ### Offering the router as an exit node

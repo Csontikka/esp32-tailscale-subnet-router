@@ -2257,6 +2257,13 @@
             </label>
             <span class="form-hint">RFC1918 destinations stay on the local LAN even when an exit node is selected.</span>
           </div>
+
+          <div class="form-group">
+            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+              <input type="checkbox" id="ts-pq-hybrid"> Post-quantum hybrid handshake (experimental)
+            </label>
+            <span class="form-hint">Uses the X25519 + ML-KEM-768 WireGuard handshake of Tailscale 1.106 with every peer that supports it. Older peers keep the classic handshake. Needs Tailscale 1.106 or Headscale 0.29.8 or newer on the control side. Takes effect after a restart.</span>
+          </div>
         </div>
         <div class="form-footer">
           <span class="form-footer-hint">Changes require a reboot to take effect.</span>
@@ -5498,6 +5505,7 @@
           document.getElementById('ts-max-peers').value     = s.max_peers   || 16;
           document.getElementById('ts-accept-routes').checked = !!s.accept_routes;
           document.getElementById('ts-lan-bypass').checked    = !!s.lan_bypass;
+          document.getElementById('ts-pq-hybrid').checked     = !!s.pq_hybrid;
           document.getElementById('ts-adv-ap').checked        = (s.advertise_ap !== false);
           document.getElementById('ts-adv-exit').checked      = !!s.advertise_exit_node;
           document.getElementById('ts-adv-exit-state').textContent = s.exit_server_active ? '(active now)' : (s.advertise_exit_node ? '(saved, not active yet)' : '');
@@ -5670,7 +5678,7 @@
 
     /* Dirty-track and wiring. */
     ['ts_enabled_on', 'ts_enabled_off', 'ts-auth-key', 'ts-hostname', 'ts-login', 'ts-ipn-version',
-     'ts-adv-ap', 'ts-adv-exit', 'ts-routes', 'ts-max-peers', 'ts-accept-routes', 'ts-lan-bypass', 'ts-snat', 'ts-exit-node'
+     'ts-adv-ap', 'ts-adv-exit', 'ts-routes', 'ts-max-peers', 'ts-accept-routes', 'ts-lan-bypass', 'ts-pq-hybrid', 'ts-snat', 'ts-exit-node'
     ].forEach(function (id) {
       var el = document.getElementById(id);
       var ev = (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio')
@@ -5804,6 +5812,7 @@
           max_peers:         parseInt(document.getElementById('ts-max-peers').value, 10) || 16,
           accept_routes:     document.getElementById('ts-accept-routes').checked,
           lan_bypass:        document.getElementById('ts-lan-bypass').checked,
+          pq_hybrid:         document.getElementById('ts-pq-hybrid').checked,
           advertise_ap:      document.getElementById('ts-adv-ap').checked,
           advertise_exit_node: document.getElementById('ts-adv-exit').checked,
           snat_subnet_routes: document.getElementById('ts-snat').checked,
