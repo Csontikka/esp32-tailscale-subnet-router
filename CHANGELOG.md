@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Security
+- **An exit node fails closed while the tunnel is down** (GHSA-gr8g-6947-48rm, reported by tburman). The tunnel's interface only exists once the control plane has answered: for several seconds after every start, during a reconnect, and for as long as the uplink blocks the control plane. In that time the route hook had no tunnel to choose, so traffic from AP clients fell through to the default route and left through the uplink with the uplink's public address, although an exit node was set. Tailnet addresses and accepted subnet routes went the same way, onto a foreign network that may use the same addresses. The NAPT forward step now drops what may only use the tunnel: with an exit node, everything except the LAN bypass and private addresses on the uplink's own subnet; tailnet addresses except the uplink's own CGNAT hosts; accepted routes always. Accepted routes and the peer list are kept across a reconnect instead of being emptied by the rebuilding session. The route check (`/api/tools/route`) says "tunnel down → dropped" for these.
+
 ### Fixed
 - **Web UI requests with long headers are no longer refused with "431 Header fields are too long"** (#25, reported by NHKirst). All headers of a request share one limit. It was whatever the ESP-IDF version of the build defaulted to: 1024 B in the release binaries, 512 B in a build from source with an older ESP-IDF, where an ordinary browser request to save settings could exceed it. A Chrome request is about 670–730 B, and more when the browser holds other cookies for the same address. The limit is now 2048 B in every build.
 
