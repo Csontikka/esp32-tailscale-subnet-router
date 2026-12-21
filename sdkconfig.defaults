@@ -306,3 +306,6 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # where the release binary did not. Set here so every build has the same,
 # roomier limit.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+
+# Peer table: 32 slots on the S3 with PSRAM (the microlink default is 16)
+CONFIG_ML_MAX_PEERS=32

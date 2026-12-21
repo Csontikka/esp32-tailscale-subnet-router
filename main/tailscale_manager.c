@@ -42,7 +42,7 @@ char* tailscale_ipn_version = NULL;
 char* tailscale_advertise_routes = NULL;
 int32_t tailscale_advertise_ap = 1;
 int32_t tailscale_advertise_exit_node = 0;
-int32_t tailscale_max_peers = 16;
+int32_t tailscale_max_peers = (TAILSCALE_MAX_PEERS_LIMIT < 16) ? TAILSCALE_MAX_PEERS_LIMIT : 16;
 uint32_t tailscale_exit_node_ip = 0;
 int32_t tailscale_netcheck_override = 1;          /* default: ON since 2026-10-13 — the relay region is the one the STUN probes measure as closest, like the official client. Was OFF while the netcheck read the replies only after the whole send sweep (RTTs were the send order, London for a Hungarian node); fixed in microlink. The first measurement after a start takes the fastest region; after that the region in use is left only for one at least tailscale_netcheck_threshold_ms and a third faster. Runtime-overridable via NVS (ts_nc_ovr). */
 int32_t tailscale_netcheck_threshold_ms = 10;     /* default: 10 ms, the official client's value (was 100 while this also gated the first pick — a node whose closest region was under 100 ms faster than the Frankfurt default never left it). Only decides later switches now: at least this much AND a third faster. NVS ts_nc_thr overrides. */
@@ -152,7 +152,7 @@ void tailscale_init(void)
         tailscale_advertise_exit_node = v ? 1 : 0;
     }
     if (nvs_param_get_int("ts_maxpeers", &v) == ESP_OK && v >= 1 && v <= 64) {
-        tailscale_max_peers = v;
+        tailscale_max_peers = (v > TAILSCALE_MAX_PEERS_LIMIT) ? TAILSCALE_MAX_PEERS_LIMIT : v;
     }
     /* Exit-node IP stored as i32 in NVS. Tailnet CGNAT (100.64.0.0/10) fits
      * comfortably below 2^31 so the signed/unsigned reinterpret is safe. */

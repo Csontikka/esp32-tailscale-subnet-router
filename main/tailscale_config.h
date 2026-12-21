@@ -22,6 +22,10 @@ extern char* tailscale_ipn_version;      // Hostinfo.IPNVersion reported to the 
 extern char* tailscale_advertise_routes; // Newline-separated CIDRs (e.g. "192.168.4.0/24\n192.168.1.0/24")
 extern int32_t tailscale_advertise_ap;   // 1 (default) = the AP subnet is advertised as a subnet route, computed live from the AP settings; 0 = only the listed routes
 extern int32_t tailscale_advertise_exit_node; // 1 = offer this router as an exit node (see tailscale_exit_server_active)
+/* Build maximum of the peer table (microlink CONFIG_ML_MAX_PEERS). The
+ * runtime max_peers is clamped to it: microlink would cap it silently. */
+#include "sdkconfig.h"
+#define TAILSCALE_MAX_PEERS_LIMIT CONFIG_ML_MAX_PEERS
 extern int32_t tailscale_max_peers;      // Active WG tunnels (microlink default 16, range 1..64)
 extern uint32_t tailscale_exit_node_ip;  // VPN IP (host byte order) of selected exit node; 0 = none
 extern int32_t tailscale_netcheck_override;       // 1 = the relay region is the one netcheck measures as fastest (replaces the chosen default too), 0 = always stay on default

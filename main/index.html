@@ -5321,6 +5321,7 @@
           document.getElementById('ts-login').value         = s.login_server || '';
           document.getElementById('ts-ipn-version').value   = s.ipn_version  || '';
           document.getElementById('ts-routes').value        = s.advertise_routes || '';
+          if (s.max_peers_limit) document.getElementById('ts-max-peers').max = s.max_peers_limit;
           document.getElementById('ts-max-peers').value     = s.max_peers   || 16;
           document.getElementById('ts-accept-routes').checked = !!s.accept_routes;
           document.getElementById('ts-lan-bypass').checked    = !!s.lan_bypass;

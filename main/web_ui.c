@@ -2617,6 +2617,7 @@ static esp_err_t tailscale_handler(httpd_req_t *req)
     if (tailscale_ipn_version)      cJSON_AddStringToObject(settings, "ipn_version",    tailscale_ipn_version);
     if (tailscale_advertise_routes) cJSON_AddStringToObject(settings, "advertise_routes", tailscale_advertise_routes);
     cJSON_AddNumberToObject(settings, "max_peers",               tailscale_max_peers);
+    cJSON_AddNumberToObject(settings, "max_peers_limit",         TAILSCALE_MAX_PEERS_LIMIT);
     cJSON_AddNumberToObject(settings, "default_derp_region",     tailscale_default_derp_region);
     cJSON_AddBoolToObject  (settings, "netcheck_override",       tailscale_netcheck_override != 0);
     cJSON_AddNumberToObject(settings, "netcheck_threshold_ms",   tailscale_netcheck_threshold_ms);
@@ -2901,7 +2902,12 @@ static esp_err_t tailscale_save_handler(httpd_req_t *req)
         #undef _TS_REFRESH_STR
         #undef _TS_REFRESH_BOOL
         #undef _TS_REFRESH_NUM
-        save_int_if_present(s, "max_peers",        "ts_maxpeers");
+        /* Store the value the peer table will actually use (1..build max). */
+        if (cJSON_IsNumber(cJSON_GetObjectItem(s, "max_peers"))) {
+            if (tailscale_max_peers < 1) tailscale_max_peers = 1;
+            if (tailscale_max_peers > TAILSCALE_MAX_PEERS_LIMIT) tailscale_max_peers = TAILSCALE_MAX_PEERS_LIMIT;
+            nvs_save_int("ts_maxpeers", tailscale_max_peers);
+        }
         save_int_if_present(s, "default_derp_region",   "ts_def_derp");
         save_int_if_present(s, "netcheck_threshold_ms", "ts_nc_thr");
 
