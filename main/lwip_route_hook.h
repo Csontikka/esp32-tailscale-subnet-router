@@ -12,6 +12,11 @@ extern "C" {
  * `tailscale_exit_node_ip`. Idempotent; safe to call more than once. */
 void lwip_route_hook_init(void);
 
+/* Erase the accepted routes kept in NVS for the next boot, and keep this
+ * boot's table from being saved again. For a reset of the identity and a new
+ * auth key: the routes belong to the tailnet being left. */
+void lwip_route_hook_forget_routes(void);
+
 /* Enable/disable the per-packet [ROUTE_HOOK] WARN trace at runtime. OFF at
  * boot — it's high-volume and carries no wedge signal. Turn it on only for a
  * routing debug session; throttled to ~10 lines/s when enabled. */
