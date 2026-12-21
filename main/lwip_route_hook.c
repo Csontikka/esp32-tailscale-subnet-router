@@ -34,6 +34,8 @@
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"   /* xTaskCreateWithCaps — PSRAM stack */
 #include "esp_heap_caps.h"            /* MALLOC_CAP_SPIRAM */
+#include "nvs.h"
+#include "nvs_params.h"               /* NVS_NAMESPACE */
 
 #include "lwip_route_hook.h"
 #include "microlink.h"
@@ -96,6 +98,14 @@ static inline bool netif_is_ap(const struct netif *n)
 static inline bool netif_is_sta(const struct netif *n)
 {
     return n && n->name[0] == 's' && n->name[1] == 't';
+}
+
+/* An interface that leaves the router outside the tunnel: the Wi-Fi STA, or
+ * the Ethernet, USB or PPP uplink of another build. lwIP's loopback is "lo". */
+static inline bool netif_is_uplink(const struct netif *n)
+{
+    return n && !netif_is_wg(n) && !netif_is_ap(n) &&
+           !(n->name[0] == 'l' && n->name[1] == 'o');
 }
 
 static struct netif *find_sta_netif(void)
@@ -339,23 +349,129 @@ static void supervisor_netifs_cb(void *ctx)
 typedef struct {
     tailscale_accepted_route_t routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
     int count;
-    bool routes_valid;   /* the routes come from a live netmap */
+    bool routes_ok;      /* replace the accepted-routes table */
     uint32_t peer_ips[CONFIG_ML_MAX_PEERS];
     int peer_ip_count;
+    bool peers_ok;       /* replace the peer snapshot */
 } supervisor_routes_t;
+
+/* What a pass of the supervisor may replace. A session is live once it has
+ * been connected for two passes of its own lifecycle generation: one extra
+ * pass lets the first netmap reach the peer table. Before that, peers come
+ * from the NVS cache, which holds no routes, or not at all (the netmap of a
+ * reconnect can arrive with no peers yet), so an empty list or an empty route
+ * table only means "not known yet" and must not replace the last one. */
+static void routes_decide(supervisor_routes_t *s, bool live)
+{
+    s->routes_ok = live;
+    s->peers_ok  = live || s->peer_ip_count > 0;
+}
 
 static void publish_routes_cb(void *ctx)
 {
     const supervisor_routes_t *state = ctx;
-    if (state->routes_valid) {
+    if (state->routes_ok) {
         memcpy(tailscale_accepted_routes, state->routes,
                (size_t)state->count * sizeof state->routes[0]);
         tailscale_accepted_routes_count = state->count;
     }
-    if (state->peer_ip_count == 0 && !state->routes_valid) return;
-    memcpy(s_peer_ips, state->peer_ips,
-           (size_t)state->peer_ip_count * sizeof state->peer_ips[0]);
-    s_peer_ip_count = state->peer_ip_count;
+    if (state->peers_ok) {
+        memcpy(s_peer_ips, state->peer_ips,
+               (size_t)state->peer_ip_count * sizeof state->peer_ips[0]);
+        s_peer_ip_count = state->peer_ip_count;
+    }
+}
+
+/* Accepted routes across a cold boot. The peer cache in NVS holds no routes,
+ * so until the first live netmap the table would be empty and traffic to a
+ * peer's subnet would leave through the uplink. The last live table is kept
+ * in NVS and installed at boot; the first live netmap replaces it. Written
+ * only when it changes. */
+#define ACCEPTED_ROUTES_NVS_KEY "ts_acc_rts"
+
+static tailscale_accepted_route_t s_saved_routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
+static int s_saved_count = 0;
+static tailscale_accepted_route_t s_save_routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
+static int s_save_count = 0;
+static volatile bool s_save_busy = false;
+
+static bool routes_equal(const tailscale_accepted_route_t *a, int na,
+                         const tailscale_accepted_route_t *b, int nb)
+{
+    if (na != nb) return false;
+    for (int i = 0; i < na; i++) {
+        if (a[i].network != b[i].network || a[i].prefix_len != b[i].prefix_len)
+            return false;
+    }
+    return true;
+}
+
+/* NVS writes run on an internal-RAM stack: the supervisor's is in PSRAM. */
+static void save_routes_task(void *arg)
+{
+    (void)arg;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = s_save_count > 0
+            ? nvs_set_blob(h, ACCEPTED_ROUTES_NVS_KEY, s_save_routes,
+                           (size_t)s_save_count * sizeof s_save_routes[0])
+            : nvs_erase_key(h, ACCEPTED_ROUTES_NVS_KEY);
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "saving accepted routes failed: %s", esp_err_to_name(err));
+    }
+    /* Marked saved even on failure: retrying every pass would only flood the
+     * log; the next change tries again. */
+    memcpy(s_saved_routes, s_save_routes, sizeof s_saved_routes);
+    s_saved_count = s_save_count;
+    s_save_busy = false;
+    vTaskDelete(NULL);
+}
+
+static void save_routes_if_changed(const supervisor_routes_t *s)
+{
+    if (s_save_busy || routes_equal(s->routes, s->count, s_saved_routes, s_saved_count))
+        return;
+    memcpy(s_save_routes, s->routes, sizeof s_save_routes);
+    s_save_count = s->count;
+    s_save_busy = true;
+    if (xTaskCreate(save_routes_task, "rt_save", 3072, NULL, 3, NULL) != pdPASS) {
+        s_save_busy = false;
+    }
+}
+
+/* One pass of the supervisor: install what this snapshot may replace, and
+ * keep a live accepted-routes table for the next cold boot. Packet hooks run
+ * in TCP/IP context: entries and count are published there together, without
+ * depending on CONFIG_LWIP_TCPIP_CORE_LOCKING. */
+static void routes_publish(supervisor_routes_t *s, bool live)
+{
+    routes_decide(s, live);
+    tcpip_callback_wait(publish_routes_cb, s);
+    if (s->routes_ok && tailscale_accept_routes) save_routes_if_changed(s);
+}
+
+static void load_saved_routes(void)
+{
+    static supervisor_routes_t boot;   /* too big for app_main's stack frame */
+    memset(&boot, 0, sizeof boot);
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    size_t len = sizeof boot.routes;
+    esp_err_t err = nvs_get_blob(h, ACCEPTED_ROUTES_NVS_KEY, boot.routes, &len);
+    nvs_close(h);
+    if (err != ESP_OK || len % sizeof boot.routes[0] != 0) return;
+    boot.count = (int)(len / sizeof boot.routes[0]);
+    memcpy(s_saved_routes, boot.routes, sizeof s_saved_routes);
+    s_saved_count = boot.count;
+    boot.routes_ok = true;   /* peers_ok stays false: the peer list is not touched */
+    tcpip_callback_wait(publish_routes_cb, &boot);
+    ESP_LOGI(TAG, "%d accepted route(s) from the last session held until the first netmap",
+             boot.count);
 }
 
 /* The library queues its PCB update rather than waiting for execution.
@@ -401,10 +517,12 @@ static void route_supervisor_task(void *arg)
             continue;
         }
         static uint32_t seen_generation = 0;
+        static int connected_rounds = 0;
         uint32_t generation = tailscale_lifecycle_generation();
         if (generation != seen_generation) {
             s_wg_udp_pinned = false;
             seen_generation = generation;
+            connected_rounds = 0;   /* a new session starts from the NVS cache */
         }
         /* This executes in TCP/IP context with core locking off, or under
          * the core lock with it on. The lease keeps the WG pointer alive. */
@@ -493,17 +611,8 @@ static void route_supervisor_task(void *arg)
                 new_routes.count++;
             }
         }
-        /* Routes only from a live session: peers cached in NVS carry none, so
-         * a rebuilding instance (every reconnect) would wipe the table and
-         * the home subnets' traffic would pass for ordinary traffic. One
-         * extra round lets the first netmap reach the peer table. Likewise
-         * no peers while not connected means a rebuild: keep the last list. */
-        static int connected_rounds = 0;
         connected_rounds = tailscale_is_connected() ? connected_rounds + 1 : 0;
-        new_routes.routes_valid = !tailscale_accept_routes || connected_rounds >= 2;
-        /* Packet hooks also run in TCP/IP context: publish entries/count
-         * together without depending on CONFIG_LWIP_TCPIP_CORE_LOCKING. */
-        tcpip_callback_wait(publish_routes_cb, &new_routes);
+        routes_publish(&new_routes, connected_rounds >= 2);
         tailscale_lifecycle_release();
 
         vTaskDelay(pdMS_TO_TICKS(2000));
@@ -515,6 +624,7 @@ void lwip_route_hook_init(void)
     static bool started = false;
     if (started) return;
     started = true;
+    load_saved_routes();
     /* Stack budget: ESP_LOGI uses a 256 B vsnprintf scratch, the peer
      * iteration parks a ~150 B microlink_peer_info_t on the stack, and
      * set_default_via_tcpip() crosses into the lwIP TCPIP context. The
@@ -971,7 +1081,7 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
 
     /* 2d. The default route below is the uplink while there is no tunnel:
      * __wrap_ip_napt_forward drops what may not go there. */
-    if (!src_is_self && netif_is_sta(netif_default) && uplink_forbidden(dst_hbo)) {
+    if (!src_is_self && netif_is_uplink(netif_default) && uplink_forbidden(dst_hbo)) {
         snprintf(out, out_size, "needs the tunnel, which is down → dropped");
         return;
     }
@@ -1077,7 +1187,7 @@ err_t __wrap_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
     if (iphdr != NULL) {
         uint32_t dest_hbo = lwip_ntohl(iphdr->dest.addr);
         /* Any error makes ip4_forward drop the packet. */
-        if (netif_is_ap(inp) && netif_is_sta(outp) && uplink_forbidden(dest_hbo)) {
+        if (netif_is_ap(inp) && netif_is_uplink(outp) && uplink_forbidden(dest_hbo)) {
             return ERR_RTE;
         }
         if (ip_in_cgnat(dest_hbo) && IPH_PROTO(iphdr) == 6 /* IPPROTO_TCP */) {
