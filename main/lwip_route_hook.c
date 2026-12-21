@@ -146,7 +146,9 @@ static struct netif *find_onlink_netif(uint32_t dst_hbo)
  * the control plane has answered (seconds after boot, and not at all while the
  * uplink blocks it); microlink has the peers of the last session cached long
  * before. */
-static uint32_t s_peer_ips[CONFIG_ML_MAX_PEERS];
+/* Table peers and parked peers (netmap members without a tunnel slot). */
+#define ROUTE_HOOK_MAX_PEER_IPS (CONFIG_ML_MAX_PEERS + CONFIG_ML_PARKED_PEERS)
+static uint32_t s_peer_ips[ROUTE_HOOK_MAX_PEER_IPS];
 static int      s_peer_ip_count = 0;
 
 /* True if dst is a peer the tunnel or the published peer list knows. */
@@ -347,7 +349,7 @@ typedef struct {
     tailscale_accepted_route_t routes[TAILSCALE_ACCEPTED_ROUTES_MAX];
     int count;
     bool routes_ok;      /* replace the accepted-routes table */
-    uint32_t peer_ips[CONFIG_ML_MAX_PEERS];
+    uint32_t peer_ips[ROUTE_HOOK_MAX_PEER_IPS];
     int peer_ip_count;
     bool peers_ok;       /* replace the peer snapshot */
 } supervisor_routes_t;
@@ -408,6 +410,31 @@ static SemaphoreHandle_t save_lock(void)
     static SemaphoreHandle_t lock;
     if (!lock) lock = xSemaphoreCreateMutexStatic(&buf);   /* first call: init */
     return lock;
+}
+
+/* One peer into the supervisor's snapshot: its tailnet address, and with
+ * accept-routes its subnet routes, each route once. */
+static void supervisor_add_peer(supervisor_routes_t *nr, uint32_t vpn_ip_hbo,
+                                const microlink_route_t *routes, int route_count)
+{
+    if (vpn_ip_hbo != 0 && nr->peer_ip_count < ROUTE_HOOK_MAX_PEER_IPS) {
+        uint32_t ip_nbo = lwip_htonl(vpn_ip_hbo);
+        bool dup = false;
+        for (int k = 0; k < nr->peer_ip_count && !dup; k++) dup = nr->peer_ips[k] == ip_nbo;
+        if (!dup) nr->peer_ips[nr->peer_ip_count++] = ip_nbo;
+    }
+    if (!tailscale_accept_routes) return;
+    for (int r = 0; r < route_count && nr->count < TAILSCALE_ACCEPTED_ROUTES_MAX; r++) {
+        bool dup = false;
+        for (int k = 0; k < nr->count && !dup; k++) {
+            dup = nr->routes[k].network == routes[r].network &&
+                  nr->routes[k].prefix_len == routes[r].prefix_len;
+        }
+        if (dup) continue;
+        nr->routes[nr->count].network = routes[r].network;
+        nr->routes[nr->count].prefix_len = routes[r].prefix_len;
+        nr->count++;
+    }
 }
 
 static bool routes_equal(const tailscale_accepted_route_t *a, int na,
@@ -657,17 +684,22 @@ static void route_supervisor_task(void *arg)
         for (int i = 0; i < peer_n; i++) {
             microlink_peer_info_t pi;
             if (microlink_get_peer_info(ml, i, &pi) != ESP_OK) continue;
-            if (pi.vpn_ip != 0 && new_routes.peer_ip_count < CONFIG_ML_MAX_PEERS)
-                new_routes.peer_ips[new_routes.peer_ip_count++] = lwip_htonl(pi.vpn_ip);
-            if (!tailscale_accept_routes) continue;
-            for (int r = 0; r < pi.subnet_route_count &&
-                 new_routes.count < TAILSCALE_ACCEPTED_ROUTES_MAX; r++) {
-                new_routes.routes[new_routes.count].network =
-                    pi.subnet_routes[r].network;
-                new_routes.routes[new_routes.count].prefix_len =
-                    pi.subnet_routes[r].prefix_len;
-                new_routes.count++;
-            }
+            supervisor_add_peer(&new_routes, pi.vpn_ip,
+                                pi.subnet_routes, pi.subnet_route_count);
+        }
+        /* Parked peers: netmap members microlink keeps without a peer-table
+         * slot (the table is full). Their routes are accepted the same way,
+         * after the table's, so the table's own routes come first within
+         * the limit. Such a peer has no WireGuard entry: traffic for its
+         * routes reaches the tunnel netif, which finds no peer for it and
+         * drops it, or, while the tunnel is down, is refused at the uplink
+         * by uplink_forbidden(). It never takes the uplink. */
+        int parked_n = ml ? microlink_get_parked_peer_slots(ml) : 0;
+        for (int i = 0; i < parked_n; i++) {
+            microlink_parked_peer_info_t pk;
+            if (microlink_get_parked_peer_info(ml, i, &pk) != ESP_OK) continue;
+            supervisor_add_peer(&new_routes, pk.vpn_ip,
+                                pk.subnet_routes, pk.subnet_route_count);
         }
         routes_publish(&new_routes, live);
         tailscale_lifecycle_release();
@@ -1054,6 +1086,30 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
                                 short_peer_name(pi.hostname, peer_host,
                                                 sizeof(peer_host));
                                 goto found_peer;
+                            }
+                        }
+                    }
+                }
+                /* Not in the table: a parked peer has no tunnel slot, so the
+                 * tunnel drops it. */
+                if (ml) {
+                    int kn = microlink_get_parked_peer_slots(ml);
+                    for (int k = 0; k < kn; k++) {
+                        microlink_parked_peer_info_t pk;
+                        if (microlink_get_parked_peer_info(ml, k, &pk) != ESP_OK) continue;
+                        for (int r = 0; r < pk.subnet_route_count; r++) {
+                            if (pk.subnet_routes[r].network == nw &&
+                                pk.subnet_routes[r].prefix_len == plen) {
+                                short_peer_name(pk.hostname, peer_host, sizeof(peer_host));
+                                snprintf(out, out_size,
+                                         "matches accepted route %lu.%lu.%lu.%lu/%u of %s, "
+                                         "which has no tunnel slot → dropped",
+                                         (unsigned long)((nw >> 24) & 0xFF),
+                                         (unsigned long)((nw >> 16) & 0xFF),
+                                         (unsigned long)((nw >>  8) & 0xFF),
+                                         (unsigned long)( nw        & 0xFF),
+                                         plen, peer_host);
+                                return;
                             }
                         }
                     }
