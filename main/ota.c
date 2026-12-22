@@ -28,11 +28,11 @@ static const char *TAG = "ota";
 #define OTA_REPO_NAME        "esp32-tailscale-subnet-router"
 #define OTA_ASSET_NAME       "firmware.bin"
 #define OTA_HTTP_RX_BUF      2048
-#define OTA_API_JSON_MAX     131072      /* 128 KB: releases/latest ~5 KB, but the beta /releases array (per_page=10)
-                                          * already exceeds 32 KB (~38 KB and growing with release-notes bodies) and
-                                          * was being TRUNCATED → cJSON parse-fail → "no firmware.bin asset?". Plenty
-                                          * of headroom now; this buffer is a plain malloc that lands in PSRAM. */
-#define OTA_RELEASES_PER_PAGE 10         /* beta channel: newest N releases to scan (newest beta is among these) */
+#define OTA_API_JSON_MAX     131072      /* 128 KB: releases/latest ~10 KB, the beta /releases array ~50 KB with
+                                          * per_page=5. The release-notes bodies are most of it, so it grows with
+                                          * them: 10 releases took 104 KB in 2026-12. A longer answer is cut
+                                          * and fails to parse (http_get_text logs it). A plain malloc that lands in PSRAM. */
+#define OTA_RELEASES_PER_PAGE 5          /* beta channel: newest N releases to scan (newest beta is among these) */
 
 #define OTA_POLL_INTERVAL_S  (24 * 3600) /* 1 day — non-configurable */
 #define OTA_BOOT_GRACE_S     20          /* settle before the first poll */
@@ -173,6 +173,7 @@ static char *http_get_text(const char *url, int max_bytes, int *out_status)
         n += g;
     }
     buf[n] = '\0';
+    if (n == max_bytes) ESP_LOGW(TAG, "GitHub answer reached %d B and was cut", max_bytes);
     esp_http_client_close(cli);
     esp_http_client_cleanup(cli);
     return buf;
