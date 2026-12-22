@@ -20,6 +20,7 @@
 
 #include <string.h>
 #include <errno.h>
+#include <ctype.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -180,6 +181,23 @@ static int dns_question_len(const uint8_t *p, int len)
     return (qlen >= 5 && qlen <= DNS_CACHE_KEY_MAX) ? qlen : 0;
 }
 
+/* Is r the answer to the query q? Same transaction id, and the same question
+ * when both carry one (names compare without regard to case). An answer that
+ * comes after the timeout stays in the worker's socket: without this check it
+ * was sent to the next client, and cached under the next question. */
+static bool dns_answers(const uint8_t *q, int qlen, const uint8_t *r, int rlen)
+{
+    if (qlen < 12 || rlen < 12) return false;
+    if (q[0] != r[0] || q[1] != r[1] || !(r[2] & 0x80)) return false;
+    int kl = dns_question_len(q, qlen);
+    if (kl == 0 || ((r[4] << 8) | r[5]) == 0) return true;   /* some errors omit the question */
+    if (dns_question_len(r, rlen) != kl) return false;
+    for (int i = 0; i < kl - 4; i++) {
+        if (tolower(q[12 + i]) != tolower(r[12 + i])) return false;
+    }
+    return memcmp(q + 12 + kl - 4, r + 12 + kl - 4, 4) == 0;   /* type and class */
+}
+
 /* Cacheable standard query? QR=0, opcode=0, QDCOUNT==1. */
 static bool dns_is_std_query(const uint8_t *p, int len)
 {
@@ -323,7 +341,18 @@ static void worker_task(void *arg)
             heap_caps_free(w);
             continue;
         }
-        int rlen = recvfrom(up, rbuf, DNS_RELAY_BUF_SIZE, 0, NULL, NULL);
+        int rlen;
+        int64_t give_up_us = esp_timer_get_time() + (int64_t)DNS_RELAY_UP_TIMEOUT_MS * 1000;
+        for (;;) {
+            struct sockaddr_in from = {0};
+            socklen_t from_len = sizeof(from);
+            rlen = recvfrom(up, rbuf, DNS_RELAY_BUF_SIZE, 0, (struct sockaddr *)&from, &from_len);
+            if (rlen <= 0) break;
+            if (from.sin_addr.s_addr == up_addr.sin_addr.s_addr && from.sin_port == up_addr.sin_port &&
+                dns_answers(w->q, w->qlen, rbuf, rlen)) break;
+            ESP_LOGD(TAG, "late or foreign answer dropped");
+            if (esp_timer_get_time() >= give_up_us) { rlen = -1; errno = EAGAIN; break; }
+        }
         if (rlen <= 0) {
             if (errno != EAGAIN && errno != EWOULDBLOCK) { close(up); up = -1; }
             heap_caps_free(w);
