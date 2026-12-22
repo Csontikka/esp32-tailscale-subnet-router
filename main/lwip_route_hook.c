@@ -1268,31 +1268,6 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
 }
 
 /* ---------------------------------------------------------------------
- * Phase 1.9k: ip_napt_forward wrapper.
- *
- * Hooked via --wrap=ip_napt_forward in main/CMakeLists.txt. We intercept
- * every NAPT decision made by ip4_forward and short-circuit it for any
- * packet destined to the Tailscale CGNAT range (100.64.0.0/10) — those
- * packets must keep their original source IP so the TCP 4-tuple at the
- * tailnet peer matches the connection the peer opened.
- *
- * Returning ERR_OK without touching the packet is exactly the
- * "no translation needed" path that ip4_forward expects: it then
- * proceeds with a vanilla forward to the chosen outbound netif (the
- * WG netif in our case), which the tailnet accepts because the
- * 192.168.4.0/24 subnet route is approved on the control plane and
- * the WG peer's allowed-source-IPs cover 0.0.0.0/0 in exit-node mode
- * (or specifically the subnet otherwise — the WG side is permissive
- * for inbound matches by destination).
- *
- * Non-CGNAT destinations get the original behavior (NAPT rewrites src
- * to the outbound netif IP) so the regular WAN path keeps working.
- *
- * Signature must match upstream:
- *   err_t ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
- *                         struct netif *inp, struct netif *outp);
- * --------------------------------------------------------------------- */
-/* ---------------------------------------------------------------------
  * The DNS relay's queries with an exit node.
  *
  * The relay asks on behalf of AP clients, so its query takes the path the
@@ -1319,8 +1294,12 @@ static void dns_query_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
 {
     (void)pcb;
     dns_query_t *d = (dns_query_t *)arg;
-    if (d->out_len == 0 && port == 53 && IP_IS_V4(addr) &&
-        ip4_addr_get_u32(ip_2_ip4(addr)) == d->upstream_nbo && p->tot_len <= d->out_size) {
+    /* Only from the tunnel, and only this query's transaction id: anything
+     * else is ignored and the wait goes on. An answer larger than the buffer
+     * is cut; the relay handles that. */
+    if (d->out_len == 0 && port == 53 && IP_IS_V4(addr) && netif_is_wg(ip_current_input_netif()) &&
+        ip4_addr_get_u32(ip_2_ip4(addr)) == d->upstream_nbo &&
+        p->tot_len >= 12 && pbuf_get_at(p, 0) == d->q[0] && pbuf_get_at(p, 1) == d->q[1]) {
         d->out_len = pbuf_copy_partial(p, d->out, p->tot_len, 0);
         xSemaphoreGive(d->done);
     }
@@ -1330,6 +1309,7 @@ static void dns_query_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
 static esp_err_t dns_query_send(void *ctx)
 {
     dns_query_t *d = (dns_query_t *)ctx;
+    if (d->qlen < 12) return ESP_ERR_INVALID_ARG;
     if (!uplink_forbidden(lwip_ntohl(d->upstream_nbo))) return ESP_ERR_NOT_SUPPORTED;
     struct netif *wg = find_wg_netif();
     if (wg == NULL || !netif_is_up(wg)) return ESP_ERR_INVALID_STATE;
@@ -1375,6 +1355,31 @@ int lwip_route_hook_dns_query(uint32_t upstream_nbo, const uint8_t *q, int qlen,
     return d.out_len;
 }
 
+/* ---------------------------------------------------------------------
+ * Phase 1.9k: ip_napt_forward wrapper.
+ *
+ * Hooked via --wrap=ip_napt_forward in main/CMakeLists.txt. We intercept
+ * every NAPT decision made by ip4_forward and short-circuit it for any
+ * packet destined to the Tailscale CGNAT range (100.64.0.0/10) — those
+ * packets must keep their original source IP so the TCP 4-tuple at the
+ * tailnet peer matches the connection the peer opened.
+ *
+ * Returning ERR_OK without touching the packet is exactly the
+ * "no translation needed" path that ip4_forward expects: it then
+ * proceeds with a vanilla forward to the chosen outbound netif (the
+ * WG netif in our case), which the tailnet accepts because the
+ * 192.168.4.0/24 subnet route is approved on the control plane and
+ * the WG peer's allowed-source-IPs cover 0.0.0.0/0 in exit-node mode
+ * (or specifically the subnet otherwise — the WG side is permissive
+ * for inbound matches by destination).
+ *
+ * Non-CGNAT destinations get the original behavior (NAPT rewrites src
+ * to the outbound netif IP) so the regular WAN path keeps working.
+ *
+ * Signature must match upstream:
+ *   err_t ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
+ *                         struct netif *inp, struct netif *outp);
+ * --------------------------------------------------------------------- */
 extern err_t __real_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
                                       struct netif *inp, struct netif *outp);
 

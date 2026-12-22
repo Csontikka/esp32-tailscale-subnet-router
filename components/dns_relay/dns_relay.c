@@ -37,7 +37,7 @@
 #include "nvs_flash.h"
 
 #define DNS_RELAY_PORT          53
-#define DNS_RELAY_BUF_SIZE      1024     /* RFC 1035 §2.3.4: 512 udp, EDNS0 lifts it; 1024 ceiling. */
+#define DNS_RELAY_BUF_SIZE      1232     /* The EDNS0 size resolvers settle on (no IP fragments). */
 #define DNS_RELAY_UP_TIMEOUT_MS 3500
 #define DNS_RELAY_BOOT_DELAY_MS 3000     /* Settle window before the first bind attempt. */
 #define DNS_RELAY_TX_RETRIES    4        /* upstream sendto ENOMEM: retry, don't drop the query */
@@ -55,7 +55,7 @@
 #define DNS_WORKER_COUNT        2
 #define DNS_WORK_QUEUE_DEPTH    8
 
-/* SPIRAM direct-mapped response cache. 256 entries * ~1.3 KB ~= 330 KB SPIRAM. */
+/* SPIRAM direct-mapped response cache. 256 entries * ~1.5 KB ~= 380 KB SPIRAM. */
 #define DNS_CACHE_ENTRIES       256
 #define DNS_CACHE_KEY_MAX       256      /* DNS question section ceiling (qname<=255 + qtype/qclass) */
 #define DNS_CACHE_TTL_MIN_S     10
@@ -296,36 +296,48 @@ static void cache_put(const uint8_t *q, int key_len,
 
 /* ───────────────────── Worker pool ───────────────────── */
 
-/* Each worker owns one upstream UDP socket so concurrent in-flight queries
- * never cross responses. A send/recv hard error rebuilds just this socket. */
-/* Send the answer to the client, and cache it if it is cacheable. */
-static void deliver(const dns_work_t *w, const uint8_t *r, int rlen)
+/* Send the answer to the client, and cache it if it is cacheable. One that
+ * did not fit (rlen above DNS_RELAY_BUF_SIZE) goes out as header and question
+ * with the TC bit, so the client knows at once that it is incomplete. */
+static void deliver(const dns_work_t *w, uint8_t *r, int rlen)
 {
+    bool cut = rlen > DNS_RELAY_BUF_SIZE;
+    if (cut) {
+        r[2] |= 0x02;                  /* TC */
+        memset(r + 6, 0, 6);           /* no answer, authority or additional records */
+        rlen = 12 + dns_question_len(r, DNS_RELAY_BUF_SIZE);
+        if (rlen == 12) r[4] = r[5] = 0;
+    }
     int ls = s_listen_sock;            /* listener-owned; bound to AP:53 */
     if (ls >= 0) {
         sendto(ls, r, rlen, 0, (const struct sockaddr *)&w->client, w->client_len);
     }
-    int kl = dns_is_std_query(w->q, w->qlen) ? dns_question_len(w->q, w->qlen) : 0;
+    int kl = !cut && dns_is_std_query(w->q, w->qlen) ? dns_question_len(w->q, w->qlen) : 0;
     if (kl > 0) {
         uint32_t ttl = dns_resp_ttl(r, rlen, kl);
         if (ttl) cache_put(w->q, kl, r, rlen, ttl);
     }
 }
 
+/* Each worker owns one upstream UDP socket so concurrent in-flight queries
+ * never cross responses. A send/recv hard error rebuilds just this socket. */
 static void worker_task(void *arg)
 {
     (void)arg;
     int up = -1;
-    uint8_t *rbuf = heap_caps_malloc(DNS_RELAY_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!rbuf) rbuf = malloc(DNS_RELAY_BUF_SIZE);   /* SPIRAM preferred; fall back to internal */
+    const int rsize = DNS_RELAY_BUF_SIZE + 1;   /* one more, to see that an answer was cut */
+    uint8_t *rbuf = heap_caps_malloc(rsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rbuf) rbuf = malloc(rsize);   /* SPIRAM preferred; fall back to internal */
     if (!rbuf) { ESP_LOGE(TAG, "worker rbuf alloc failed"); vTaskDeleteWithCaps(NULL); return; }
 
     for (;;) {
         dns_work_t *w = NULL;
         if (xQueueReceive(s_workq, &w, portMAX_DELAY) != pdTRUE || !w) continue;
 
+        /* Read once: the path is chosen for this address. */
+        const uint32_t upstream = pick_upstream();
         if (s_tunnel && s_tunnel->in_use()) {
-            int n = s_tunnel->query(pick_upstream(), w->q, w->qlen, rbuf, DNS_RELAY_BUF_SIZE,
+            int n = s_tunnel->query(upstream, w->q, w->qlen, rbuf, rsize,
                                     DNS_RELAY_UP_TIMEOUT_MS);
             if (n != DNS_RELAY_DIRECT) {
                 if (n > 0 && dns_answers(w->q, w->qlen, rbuf, n)) deliver(w, rbuf, n);
@@ -336,20 +348,13 @@ static void worker_task(void *arg)
 
         if (up < 0) {
             up = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            if (up >= 0) {
-                struct timeval to = {
-                    .tv_sec  = DNS_RELAY_UP_TIMEOUT_MS / 1000,
-                    .tv_usec = (DNS_RELAY_UP_TIMEOUT_MS % 1000) * 1000,
-                };
-                setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof(to));
-            }
         }
         if (up < 0) { heap_caps_free(w); continue; }
 
         struct sockaddr_in up_addr = {
             .sin_family = AF_INET,
             .sin_port   = htons(DNS_RELAY_PORT),
-            .sin_addr.s_addr = pick_upstream(),
+            .sin_addr.s_addr = upstream,
         };
         int sent = -1;
         for (int attempt = 0; attempt < DNS_RELAY_TX_RETRIES; attempt++) {
@@ -373,14 +378,17 @@ static void worker_task(void *arg)
         int rlen;
         int64_t give_up_us = esp_timer_get_time() + (int64_t)DNS_RELAY_UP_TIMEOUT_MS * 1000;
         for (;;) {
+            int64_t left_us = give_up_us - esp_timer_get_time();
+            if (left_us < 1000) { rlen = -1; errno = EAGAIN; break; }
+            struct timeval to = { .tv_sec = left_us / 1000000, .tv_usec = left_us % 1000000 };
+            setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof(to));
             struct sockaddr_in from = {0};
             socklen_t from_len = sizeof(from);
-            rlen = recvfrom(up, rbuf, DNS_RELAY_BUF_SIZE, 0, (struct sockaddr *)&from, &from_len);
+            rlen = recvfrom(up, rbuf, rsize, 0, (struct sockaddr *)&from, &from_len);
             if (rlen <= 0) break;
             if (from.sin_addr.s_addr == up_addr.sin_addr.s_addr && from.sin_port == up_addr.sin_port &&
                 dns_answers(w->q, w->qlen, rbuf, rlen)) break;
             ESP_LOGD(TAG, "late or foreign answer dropped");
-            if (esp_timer_get_time() >= give_up_us) { rlen = -1; errno = EAGAIN; break; }
         }
         if (rlen <= 0) {
             if (errno != EAGAIN && errno != EWOULDBLOCK) { close(up); up = -1; }
