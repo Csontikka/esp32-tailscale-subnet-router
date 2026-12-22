@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.46] — 2026-12-22
 
 ### Security
 - **With an exit node, AP clients' DNS queries go through the tunnel.** The DNS relay asked the uplink's resolver, with the tunnel up or down, so the network the exit node is meant to hide from saw every name the clients looked up (the known limitation of 0.1.45). With an exit node set, the relay now asks the configured upstream, or 1.1.1.1 when there is none, through the tunnel, and while the tunnel is down only names still in the relay's cache are answered. With the relay off, clients get 1.1.1.1 from DHCP instead of the uplink's resolver, unless "DNS served to AP clients" is set. Names that only the uplink's network knows no longer resolve with an exit node. A private address on the uplink's own network, or any private address with the LAN bypass on, is still asked directly when it is entered as the upstream. The router's own lookups use the uplink's resolver as before.
