@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Every subnet route of a peer is reachable, not only the first.** The WireGuard layer kept two address ranges per peer: its own address and one more. A second subnet of the same router was dropped, and an exit node's subnets were all dropped, because its default route took the second place. It now keeps 10, enough for the 8 routes read per peer. A route a peer stops advertising is also removed while running; it used to stay until the next start.
+- **The DNS relay no longer passes on an answer to another question.** An upstream answer that came after the 3.5 s timeout was given to the next query, and stored in the cache under that query's name. The relay now checks the sender, the transaction id and the question, and drops what does not match.
+- **The beta channel keeps finding updates as the release notes grow.** It read the last 10 releases, 104 KB of a 128 KB buffer; it now reads 5.
+
 ## [0.1.45] — 2026-12-22
 
 ### Security
