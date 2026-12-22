@@ -572,7 +572,7 @@ void softap_set_dns_addr(esp_netif_t *esp_netif_ap,esp_netif_t *esp_netif_sta)
      *   1. NVS "ap_dns" if the operator set a custom one (e.g. 1.1.1.1
      *      to bypass the upstream router's resolver).
      *   2. Otherwise mirror whatever the STA learned upstream, which is
-     *      what the AP DHCP server traditionally did.
+     *      what the AP DHCP server traditionally did. Not with an exit node.
      *   3. Final fallback 1.1.1.1 so clients never cache the AP IP as a
      *      "DNS server" by accident when neither STA nor override is set
      *      (boot-time window — the old repo had this constant, the new
@@ -600,7 +600,9 @@ void softap_set_dns_addr(esp_netif_t *esp_netif_ap,esp_netif_t *esp_netif_sta)
         }
         free(ap_dns_str);
     }
-    if (!used_override) {
+    /* With an exit node the uplink's resolver is not handed out: queries to
+     * it would leave through the uplink. 1.1.1.1 goes through the tunnel. */
+    if (!used_override && !lwip_route_hook_exit_node_in_use()) {
         esp_netif_get_dns_info(esp_netif_sta, ESP_NETIF_DNS_MAIN, &dns);
     }
     if (dns.ip.u_addr.ip4.addr == 0) {
@@ -660,6 +662,11 @@ void app_main(void)
     /* AP-side DNS forwarder. Spawn early so the task is up by the time
      * wifi_init_softap publishes the AP IP — set_bind_addr triggers the
      * (re-)bind. Loads enable + upstream-override from NVS itself. */
+    static const dns_relay_tunnel_t dns_tunnel = {
+        .in_use = lwip_route_hook_exit_node_in_use,
+        .query  = lwip_route_hook_dns_query,
+    };
+    dns_relay_set_tunnel(&dns_tunnel);
     dns_relay_init();
     dns_relay_set_state_cb(dns_relay_state_cb);
 

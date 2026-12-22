@@ -47,6 +47,11 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
                    char *out_netif, size_t out_netif_size,
                    char *out, size_t out_size);
 
+/* The path of the DNS relay's upstream queries (see dns_relay_tunnel_t). */
+bool lwip_route_hook_exit_node_in_use(void);
+int lwip_route_hook_dns_query(uint32_t upstream_nbo, const uint8_t *q, int qlen,
+                              uint8_t *out, int out_size, int timeout_ms);
+
 #ifdef __cplusplus
 }
 #endif

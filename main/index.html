@@ -1940,11 +1940,11 @@
               <input type="checkbox" id="net-ap-dns-relay-enabled"> On-board DNS forwarder
               <span class="badge badge-neutral" id="net-ap-dns-relay-badge" style="margin-left:auto;">—</span>
             </label>
-            <span class="form-hint">On by default — forwards queries from AP clients to the upstream resolver below. Turn off only if a separate resolver (Pi-hole, external DNS server) is reachable on the AP subnet.</span>
+            <span class="form-hint">On by default — forwards queries from AP clients to the upstream resolver below. Turn off only if a separate resolver (Pi-hole, external DNS server) is reachable on the AP subnet. With an exit node set, queries go through the tunnel.</span>
           </div>
           <div class="form-group" style="margin-top:0.25rem;">
             <label class="form-label" for="net-ap-dns-relay-upstream">Forwarder upstream</label>
-            <input class="input mono" type="text" id="net-ap-dns-relay-upstream" placeholder="empty = use whatever STA learned, falling back to 1.1.1.1">
+            <input class="input mono" type="text" id="net-ap-dns-relay-upstream" placeholder="empty = use whatever STA learned; 1.1.1.1 with an exit node">
             <span class="form-hint">Where the forwarder sends queries it cannot answer locally. Common picks: <code class="mono">1.1.1.1</code>, <code class="mono">8.8.8.8</code>, or a Pi-hole on your LAN.</span>
           </div>
           <div class="form-group" style="margin-top:0.25rem;">

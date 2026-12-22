@@ -27,6 +27,9 @@
 #include "lwip/tcpip.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
+#include "lwip/udp.h"
+#include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -38,6 +41,7 @@
 #include "nvs_params.h"               /* NVS_NAMESPACE */
 
 #include "lwip_route_hook.h"
+#include "dns_relay.h"
 #include "microlink.h"
 #include "tailscale_config.h"
 #include "ping/ping_sock.h"
@@ -1288,6 +1292,89 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
  *   err_t ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
  *                         struct netif *inp, struct netif *outp);
  * --------------------------------------------------------------------- */
+/* ---------------------------------------------------------------------
+ * The DNS relay's queries with an exit node.
+ *
+ * The relay asks on behalf of AP clients, so its query takes the path the
+ * client's own packet would. The router's other traffic to public addresses
+ * uses the uplink on purpose, and lwIP cannot tell the two apart by route:
+ * a query for the tunnel is therefore handed to the WG netif directly, with
+ * no route lookup. Choosing the path and sending are one step on the TCPIP
+ * thread, so a tunnel that goes away in between cannot turn it to the uplink.
+ * One pcb per query: an answer after the timeout finds no pcb.
+ * --------------------------------------------------------------------- */
+typedef struct {
+    uint32_t          upstream_nbo;
+    const uint8_t    *q;
+    int               qlen;
+    uint8_t          *out;
+    int               out_size;
+    int               out_len;
+    struct udp_pcb   *pcb;
+    SemaphoreHandle_t done;
+} dns_query_t;
+
+static void dns_query_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p,
+                           const ip_addr_t *addr, u16_t port)
+{
+    (void)pcb;
+    dns_query_t *d = (dns_query_t *)arg;
+    if (d->out_len == 0 && port == 53 && IP_IS_V4(addr) &&
+        ip4_addr_get_u32(ip_2_ip4(addr)) == d->upstream_nbo && p->tot_len <= d->out_size) {
+        d->out_len = pbuf_copy_partial(p, d->out, p->tot_len, 0);
+        xSemaphoreGive(d->done);
+    }
+    pbuf_free(p);
+}
+
+static esp_err_t dns_query_send(void *ctx)
+{
+    dns_query_t *d = (dns_query_t *)ctx;
+    if (!uplink_forbidden(lwip_ntohl(d->upstream_nbo))) return ESP_ERR_NOT_SUPPORTED;
+    struct netif *wg = find_wg_netif();
+    if (wg == NULL || !netif_is_up(wg)) return ESP_ERR_INVALID_STATE;
+
+    d->pcb = udp_new_ip_type(IPADDR_TYPE_V4);
+    if (d->pcb == NULL) return ESP_ERR_NO_MEM;
+    udp_recv(d->pcb, dns_query_recv, d);
+    err_t e = udp_bind(d->pcb, IP4_ADDR_ANY, 0);
+    struct pbuf *p = (e == ERR_OK) ? pbuf_alloc(PBUF_TRANSPORT, d->qlen, PBUF_RAM) : NULL;
+    if (p == NULL) return ESP_ERR_NO_MEM;
+    pbuf_take(p, d->q, d->qlen);
+    ip_addr_t dst = IPADDR4_INIT(d->upstream_nbo);
+    e = udp_sendto_if_src(d->pcb, p, &dst, 53, wg, netif_ip_addr4(wg));
+    pbuf_free(p);
+    return e == ERR_OK ? ESP_OK : ESP_FAIL;
+}
+
+static esp_err_t dns_query_close(void *ctx)
+{
+    dns_query_t *d = (dns_query_t *)ctx;
+    if (d->pcb) udp_remove(d->pcb);
+    d->pcb = NULL;
+    return ESP_OK;
+}
+
+bool lwip_route_hook_exit_node_in_use(void)
+{
+    return tailscale_enabled && tailscale_exit_node_ip != 0;
+}
+
+int lwip_route_hook_dns_query(uint32_t upstream_nbo, const uint8_t *q, int qlen,
+                              uint8_t *out, int out_size, int timeout_ms)
+{
+    dns_query_t d = { .upstream_nbo = upstream_nbo, .q = q, .qlen = qlen,
+                      .out = out, .out_size = out_size };
+    d.done = xSemaphoreCreateBinary();
+    if (d.done == NULL) return 0;
+    esp_err_t err = esp_netif_tcpip_exec(dns_query_send, &d);
+    if (err == ESP_OK) xSemaphoreTake(d.done, pdMS_TO_TICKS(timeout_ms));
+    esp_netif_tcpip_exec(dns_query_close, &d);
+    vSemaphoreDelete(d.done);
+    if (err == ESP_ERR_NOT_SUPPORTED) return DNS_RELAY_DIRECT;
+    return d.out_len;
+}
+
 extern err_t __real_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
                                       struct netif *inp, struct netif *outp);
 

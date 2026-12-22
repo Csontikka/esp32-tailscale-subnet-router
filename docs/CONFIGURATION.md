@@ -35,7 +35,7 @@ Up to **5** networks, tried in order. Per network:
 | **AP IP / Subnet mask** | `192.168.4.1` / `255.255.255.0` | The AP subnet. Changing it offers to update the advertised Tailscale route. |
 | **DNS served to AP clients** | this device | Empty = the on-board forwarder; or push a specific resolver. |
 | **On-board DNS forwarder** | on | Resolver + PSRAM response cache for AP clients. |
-| **Forwarder upstream** | learned / `1.1.1.1` | Upstream resolver the forwarder queries. |
+| **Forwarder upstream** | learned / `1.1.1.1` | Upstream resolver the forwarder queries. With an exit node set, the uplink's resolver is not used: empty means `1.1.1.1`, asked through the tunnel, and there is no answer while the tunnel is down. Names that only the uplink's network knows do not resolve then. A resolver on the uplink's LAN entered here is still asked directly, like any other LAN address. |
 | **Hide SSID** | off | Stop broadcasting the SSID in beacons. |
 
 ## Network → DHCP, clients, denylist, port forwarding

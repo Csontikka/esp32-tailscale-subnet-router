@@ -113,11 +113,16 @@ static SemaphoreHandle_t  s_cache_mtx = NULL;
  * which is irrelevant — the cache *data* is what the mutex protects. */
 static volatile uint32_t st_queries, st_hits, st_misses, st_inserts, st_evictions;
 
+static const dns_relay_tunnel_t *s_tunnel = NULL;
+void dns_relay_set_tunnel(const dns_relay_tunnel_t *t) { s_tunnel = t; }
+
 /* Resolve the live upstream IP every forward. Priority: explicit override,
- * then STA-learned DNS, then 1.1.1.1 (so we never serve garbage). */
+ * then STA-learned DNS (not with an exit node), then 1.1.1.1 (so we never
+ * serve garbage). */
 static uint32_t pick_upstream(void)
 {
     if (s_upstream_nbo) return s_upstream_nbo;
+    if (s_tunnel && s_tunnel->in_use()) return PP_HTONL(DEFAULT_FALLBACK_UPSTREAM);
     esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (sta) {
         esp_netif_dns_info_t info = {0};
@@ -293,6 +298,20 @@ static void cache_put(const uint8_t *q, int key_len,
 
 /* Each worker owns one upstream UDP socket so concurrent in-flight queries
  * never cross responses. A send/recv hard error rebuilds just this socket. */
+/* Send the answer to the client, and cache it if it is cacheable. */
+static void deliver(const dns_work_t *w, const uint8_t *r, int rlen)
+{
+    int ls = s_listen_sock;            /* listener-owned; bound to AP:53 */
+    if (ls >= 0) {
+        sendto(ls, r, rlen, 0, (const struct sockaddr *)&w->client, w->client_len);
+    }
+    int kl = dns_is_std_query(w->q, w->qlen) ? dns_question_len(w->q, w->qlen) : 0;
+    if (kl > 0) {
+        uint32_t ttl = dns_resp_ttl(r, rlen, kl);
+        if (ttl) cache_put(w->q, kl, r, rlen, ttl);
+    }
+}
+
 static void worker_task(void *arg)
 {
     (void)arg;
@@ -304,6 +323,16 @@ static void worker_task(void *arg)
     for (;;) {
         dns_work_t *w = NULL;
         if (xQueueReceive(s_workq, &w, portMAX_DELAY) != pdTRUE || !w) continue;
+
+        if (s_tunnel && s_tunnel->in_use()) {
+            int n = s_tunnel->query(pick_upstream(), w->q, w->qlen, rbuf, DNS_RELAY_BUF_SIZE,
+                                    DNS_RELAY_UP_TIMEOUT_MS);
+            if (n != DNS_RELAY_DIRECT) {
+                if (n > 0 && dns_answers(w->q, w->qlen, rbuf, n)) deliver(w, rbuf, n);
+                heap_caps_free(w);
+                continue;
+            }
+        }
 
         if (up < 0) {
             up = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -359,17 +388,7 @@ static void worker_task(void *arg)
             continue;
         }
 
-        int ls = s_listen_sock;            /* listener-owned; bound to AP:53 */
-        if (ls >= 0) {
-            sendto(ls, rbuf, rlen, 0, (struct sockaddr *)&w->client, w->client_len);
-        }
-
-        /* Cache the answer if it's a cacheable standard query/response. */
-        int kl = dns_is_std_query(w->q, w->qlen) ? dns_question_len(w->q, w->qlen) : 0;
-        if (kl > 0) {
-            uint32_t ttl = dns_resp_ttl(rbuf, rlen, kl);
-            if (ttl) cache_put(w->q, kl, rbuf, rlen, ttl);
-        }
+        deliver(w, rbuf, rlen);
         heap_caps_free(w);
     }
 }

@@ -46,7 +46,8 @@ typedef void (*dns_relay_state_cb_t)(bool healthy);
 void dns_relay_set_state_cb(dns_relay_state_cb_t cb);
 
 /* Override the upstream resolver (network byte order).
- * Pass 0 to fall back to the STA-learned DNS at forward time. */
+ * Pass 0 to fall back to the STA-learned DNS at forward time (1.1.1.1 with
+ * an exit node). */
 void dns_relay_set_upstream(uint32_t ip_nbo);
 uint32_t dns_relay_get_upstream(void);
 
@@ -54,6 +55,23 @@ uint32_t dns_relay_get_upstream(void);
  * with the AP IP just after wifi_init_softap configures it, and again
  * whenever the AP IP changes (rare — operator-driven only). */
 void dns_relay_set_bind_addr(uint32_t ip_nbo);
+
+/* How a client's query travels while an exit node is in use. Set once, before
+ * dns_relay_init(); without it every query goes out by the default route.
+ *
+ * in_use: an exit node is set. The STA-learned resolver is then not used
+ *   (it belongs to the network the exit node is meant to hide from); the
+ *   upstream is the operator's, or 1.1.1.1.
+ * query: send q to upstream and wait for the answer. Returns its length, 0 for
+ *   none (timeout, or the tunnel is down), or DNS_RELAY_DIRECT when a client's
+ *   own packet to this resolver would take the uplink too. */
+#define DNS_RELAY_DIRECT (-1)
+typedef struct {
+    bool (*in_use)(void);
+    int  (*query)(uint32_t upstream_nbo, const uint8_t *q, int qlen,
+                  uint8_t *out, int out_size, int timeout_ms);
+} dns_relay_tunnel_t;
+void dns_relay_set_tunnel(const dns_relay_tunnel_t *t);
 
 /* Runtime snapshot of the SPIRAM response cache + forwarder, for the
  * diagnostics page. Counters are cumulative since boot. */
