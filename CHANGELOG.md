@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Uploading firmware over WiFi no longer stops with "recv failed" when the connection stalls.** Erasing the update partition can stall WiFi for seconds, and the sender's TCP then backs off past the web server's receive timeout. One timeout ended the upload; it now waits through up to six in a row.
+
 ## [0.1.46] — 2026-12-22
 
 ### Security
