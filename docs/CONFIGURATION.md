@@ -25,6 +25,51 @@ Up to **5** networks, tried in order. Per network:
 | **Static IP** *(optional)* | `ip` / `mask` / `gw` / `dns`; empty = DHCP. |
 | **WPA2-Enterprise (EAP)** *(optional)* | Method, phase-2, identity/username/password, optional CA bundle. |
 
+## Network → Wi-Fi sign-in (hotels, airports)
+
+| Field | Default | Meaning |
+|---|---|---|
+| **Look for a sign-in page on the uplink** | off | Off: no check is sent. On: the router requests a small page over plain HTTP, every 15 s until the internet works and every 2 min after that. |
+| **Extra hosts of the sign-in page** | — | Comma-separated host names or IPv4 addresses, matched exactly. Needed when the page loads parts from hosts the router did not find itself. |
+| **Check address** | Google, Cloudflare | A plain `http://` address that answers `204`. Needed where the built-in ones are blocked. |
+
+When the network answers with a sign-in page, the Status page shows a
+**Sign in** button. It opens the page in a new tab and starts a sign-in
+window that ends when the internet works, when you press **Stop**, when the
+uplink drops, or after 10 minutes.
+
+During the window, AP clients reach the sign-in page outside the tunnel,
+also with an exit node set. Everything else keeps to its usual path:
+
+- The page's hosts are the ones in the redirects the router received, plus
+  the extra hosts. The DNS relay asks the uplink's resolver about these names
+  only, so clients have to use the relay (the default).
+- The names and ports are fixed when the window opens and shown in the sign-in
+  bar. A page that turns up later needs **Stop** and a new **Sign in**.
+- AP clients get through to the addresses in those answers only, over TCP
+  to port 80, 443 and any port from 1024 up that the redirects named. With an
+  exit node set, anything else they send to these addresses is dropped, unless
+  it could leave outside the tunnel without a sign-in too (LAN bypass).
+- What remains open during the window: web traffic from AP clients to the
+  addresses the portal names, up to 16, leaves outside the tunnel, whatever is
+  behind them. The network's own answers decide which addresses those are.
+- With an exit node set, the DNS relay's own upstream is never let through,
+  whatever the network answers. The relay drops its cache when a window opens
+  and when it closes; the addresses are forgotten when it closes.
+- A tailnet peer's address always stays in the tunnel, and so does the rest of
+  100.64.0.0/10, unless the page is on the uplink's own subnet. The same goes
+  for accepted routes.
+
+The router's own checks always leave through the uplink, also with an exit
+node set and the tunnel up: a DNS lookup of the check address with the uplink's
+resolver and a plain HTTP request to it, for as long as the feature is on. The
+uplink's network and the operator of the check address see them.
+
+Redirects inside an `https://` page cannot be read, so a page that moves on
+to another host from there may need that host as an extra host. The sign-in
+pop-up of phones and laptops may not appear with an exit node set; use the
+button.
+
 ## Network → Access Point (AP)
 
 | Field | Default | Meaning |

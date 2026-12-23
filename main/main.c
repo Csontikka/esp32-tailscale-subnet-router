@@ -56,6 +56,7 @@
 #include "reset_history.h"
 #include "ota.h"
 #include "cli.h"
+#include "captive_portal.h"
 #include "esp_ota_ops.h"
 
 /* The examples use WiFi configuration that you can set via project configuration menu.
@@ -313,6 +314,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         ESP_LOGI(TAG_STA, "Station started");
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         ap_connect = 0;
+        captive_portal_uplink(false);
         /* Multi-network rotation: stay on the current SSID for
          * WIFI_RETRIES_PER_NETWORK association attempts, then roll
          * forward to the next configured slot. Single-network setups
@@ -334,6 +336,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         s_retry_num = 0;
         s_net_retries = 0;   /* successful association — clear the rotation counter */
         ap_connect = 1;
+        captive_portal_uplink(true);
 
         /* Single radio: the softAP always sits on the STA's channel -- the
          * WiFi driver moves it there itself whenever the STA (re)connects,
@@ -666,6 +669,7 @@ void app_main(void)
         .query  = lwip_route_hook_dns_query,
     };
     dns_relay_set_tunnel(&dns_tunnel);
+    captive_portal_init();   /* off unless enabled in the web UI */
     dns_relay_init();
     dns_relay_set_state_cb(dns_relay_state_cb);
 

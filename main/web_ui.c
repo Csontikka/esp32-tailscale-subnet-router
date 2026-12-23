@@ -38,6 +38,7 @@
 #include "mac_deny.h"
 #include "reset_history.h"
 #include "ota.h"
+#include "captive_portal.h"
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
@@ -108,6 +109,9 @@ static bool  request_authenticated(httpd_req_t *req);
 static void  ip4_hbo_to_str(uint32_t hbo, char *out, size_t out_size);
 static char *device_name_dup(void);
 static int   subnet_mask_prefix_len(uint32_t mask_nbo);
+
+static esp_err_t recv_body(httpd_req_t *req, char *buf, size_t buf_size, int *out_len);
+static cJSON *captive_to_json(void);
 
 static esp_err_t require_auth(httpd_req_t *req)
 {
@@ -309,6 +313,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(sta, "bytes_in",  (double)netif_hooks_get_sta_bytes_in());
     cJSON_AddNumberToObject(sta, "bytes_out", (double)netif_hooks_get_sta_bytes_out());
     cJSON_AddItemToObject(root, "sta", sta);
+    cJSON_AddItemToObject(root, "captive", captive_to_json());
 
     /* AP (downlink) — SSID + channel from live wifi_config, MAC, clients, IP. */
     cJSON *ap = cJSON_CreateObject();
@@ -453,6 +458,111 @@ static const httpd_uri_t uri_status = {
     .method   = HTTP_GET,
     .handler  = status_handler,
     .user_ctx = NULL,
+};
+
+/* Captive-portal state, shared by /api/status and /api/captive. NULL when out
+ * of memory, which cJSON takes as "nothing to add". */
+static cJSON *captive_to_json(void)
+{
+    captive_info_t *ci = heap_caps_malloc(sizeof *ci, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!ci) return NULL;
+    captive_portal_get(ci);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject  (o, "enabled",       ci->enabled);
+    cJSON_AddStringToObject(o, "state",         captive_state_name(ci->state));
+    cJSON_AddBoolToObject  (o, "window_open",   ci->window_open);
+    cJSON_AddNumberToObject(o, "window_left_s", ci->window_left_s);
+    cJSON_AddNumberToObject(o, "checks",        ci->checks);
+    cJSON_AddStringToObject(o, "portal_url",    ci->portal_url);
+    cJSON_AddStringToObject(o, "found_hosts",   ci->found_hosts);
+    cJSON *ports = cJSON_AddArrayToObject(o, "found_ports");   /* besides 80 and 443 */
+    for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) {
+        if (ci->found_ports[i]) cJSON_AddItemToArray(ports, cJSON_CreateNumber(ci->found_ports[i]));
+    }
+    cJSON_AddStringToObject(o, "extra_hosts",   ci->extra_hosts);
+    cJSON_AddStringToObject(o, "probe_url",     ci->probe_url);
+    heap_caps_free(ci);
+    return o;
+}
+
+static esp_err_t captive_send(httpd_req_t *req)
+{
+    cJSON *o = captive_to_json();
+    char *body = o ? cJSON_PrintUnformatted(o) : NULL;
+    cJSON_Delete(o);
+    if (!body) { httpd_resp_send_500(req); return ESP_FAIL; }
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_sendstr(req, body);
+    free(body);
+    return err;
+}
+
+static esp_err_t captive_get_handler(httpd_req_t *req)
+{
+    if (require_auth(req) != ESP_OK) return ESP_FAIL;
+    return captive_send(req);
+}
+
+/* POST /api/captive takes any of:
+ *   {"enabled":bool, "probe_url":str, "extra_hosts":str,
+ *    "action":"open"|"close"|"recheck"}
+ * Answers with the resulting state. */
+static esp_err_t captive_post_handler(httpd_req_t *req)
+{
+    if (require_auth(req) != ESP_OK) return ESP_FAIL;
+    char buf[1024];
+    if (recv_body(req, buf, sizeof buf, NULL) != ESP_OK) return ESP_FAIL;
+    cJSON *root = cJSON_Parse(buf);
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+        return ESP_FAIL;
+    }
+
+    const char *bad = NULL;
+    esp_err_t err = ESP_OK;
+    const cJSON *it = cJSON_GetObjectItem(root, "probe_url");
+    if (cJSON_IsString(it)) {
+        err = captive_portal_set_probe_url(it->valuestring);
+        if (err == ESP_ERR_INVALID_ARG) bad = "The check address must be a plain http:// URL";
+    }
+    it = cJSON_GetObjectItem(root, "extra_hosts");
+    if (err == ESP_OK && cJSON_IsString(it)) {
+        err = captive_portal_set_extra_hosts(it->valuestring);
+        if (err == ESP_ERR_INVALID_ARG) bad = "Extra hosts must be plain host names, separated by commas";
+    }
+    it = cJSON_GetObjectItem(root, "enabled");
+    if (err == ESP_OK && cJSON_IsBool(it)) err = captive_portal_set_enabled(cJSON_IsTrue(it));
+
+    it = cJSON_GetObjectItem(root, "action");
+    if (err == ESP_OK && cJSON_IsString(it)) {
+        if (strcmp(it->valuestring, "open") == 0) {
+            if (!captive_portal_open()) bad = "There is no sign-in page to open";
+        } else if (strcmp(it->valuestring, "close") == 0) {
+            captive_portal_close();
+        } else if (strcmp(it->valuestring, "recheck") == 0) {
+            captive_portal_recheck();
+        } else {
+            bad = "unknown action";
+        }
+    }
+    cJSON_Delete(root);
+
+    if (bad) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad);
+        return ESP_FAIL;
+    }
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return captive_send(req);
+}
+
+static const httpd_uri_t uri_captive_get = {
+    .uri = "/api/captive", .method = HTTP_GET, .handler = captive_get_handler,
+};
+static const httpd_uri_t uri_captive_post = {
+    .uri = "/api/captive", .method = HTTP_POST, .handler = captive_post_handler,
 };
 
 /* Helper: read NVS string and attach to obj if non-empty. Frees the buffer. */
@@ -4877,7 +4987,7 @@ void web_ui_init(void)
      * instead of WebCrypto's ~100 ms. */
     httpd_config_t conf           = HTTPD_DEFAULT_CONFIG();
     conf.uri_match_fn             = httpd_uri_match_wildcard;
-    conf.max_uri_handlers         = 72;   /* 59 registered; reg_uri() logs if this runs out */
+    conf.max_uri_handlers         = 72;   /* 61 registered; reg_uri() logs if this runs out */
     conf.stack_size               = 12288;
     /* Without the mbedTLS context cost we can afford the bigger pool
      * the pre-HTTPS web server used. The SPA's first-paint opens 5-7
@@ -4895,6 +5005,8 @@ void web_ui_init(void)
     reg_uri(server, &uri_favicon);
     peer_dns_start();
     reg_uri(server, &uri_status);
+    reg_uri(server, &uri_captive_get);
+    reg_uri(server, &uri_captive_post);
     reg_uri(server, &uri_network);
     reg_uri(server, &uri_network_save);
     reg_uri(server, &uri_network_scan);
