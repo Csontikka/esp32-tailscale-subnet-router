@@ -4,13 +4,14 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.48] — 2026-12-23
 
 ### Changed
-- **WireGuard encryption takes half the time** (microlink #5, by tburman). ChaCha20 and Poly1305 were rewritten in C to work on 32-bit words: a 1424-byte packet took 436 µs on an ESP32-S3 and takes 328 µs with that. A further rework of Poly1305, still in C, brings it to 275 µs, and a ChaCha20 block in assembly for the ESP32-S3 (microlink #7, by tburman) to 222 µs: half of what it was. On a link where the CPU is the limit this is roughly 18% more throughput.
+- **WireGuard encryption takes half the time** (microlink #5, by tburman). ChaCha20 and Poly1305 were rewritten in C to work on 32-bit words: a 1424-byte packet took 436 µs on an ESP32-S3 and takes 328 µs with that. A further rework of Poly1305, still in C, brings it to 275 µs, and a ChaCha20 block in assembly for the ESP32-S3 (microlink #7, by tburman) to 222 µs: half of what it was. On a link where the CPU is the limit this is an estimated 18% more throughput.
 
 ### Fixed
 - **Uploading firmware over WiFi no longer stops with "recv failed" when the connection stalls.** Erasing the update partition can stall WiFi for seconds, and the sender's TCP then backs off past the web server's receive timeout. One timeout ended the upload; it now waits through up to six in a row.
+- A failed write of the peer cache is tried again with the next save; it used to wait for the next change of a peer.
 
 ## [0.1.47] — 2026-12-23
 
