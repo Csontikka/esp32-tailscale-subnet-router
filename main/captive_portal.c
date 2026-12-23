@@ -282,20 +282,36 @@ static captive_probe_result_t probe_all(const char *custom_url, char *resp,
 }
 
 /* Many portals send the browser on to another host. Follow the redirects that
- * can be read without TLS, so those hosts are reachable as well. False when a
- * window opened meanwhile, which freezes the list. url is overwritten. */
-static bool learn_portal_hosts(char *url, size_t url_size, char *resp, uint32_t epoch)
+ * can be read without TLS, so those hosts are reachable as well. A chain read
+ * to its end also says which ports the portal uses now.
+ *
+ * Done on every check, not once per portal: any page of the chain may move, and
+ * the first one, which is all the probes see, need not show it. When a page does
+ * not answer, the old ports stay. A window that opened meanwhile freezes names
+ * and ports. url is overwritten. */
+static void learn_portal_hosts(char *url, size_t url_size, char *resp, uint32_t epoch)
 {
     char next[CAPTIVE_URL_MAX];
+    uint16_t ports[CAPTIVE_PORTS_MAX] = {0};
+    captive_url_t page;
     for (int hop = 0; hop < PORTAL_HOPS_MAX; hop++) {
-        if (probe_one(url, resp, next, sizeof next) != CAPTIVE_PROBE_PORTAL || !next[0]) return true;
+        if (!captive_url_parse(url, &page)) return;
+        captive_ports_add(ports, page.port);
+        if (page.https) break;   /* cannot be read further */
+        captive_probe_result_t r = probe_one(url, resp, next, sizeof next);
+        if (r == CAPTIVE_PROBE_FAILED) return;
+        if (r != CAPTIVE_PROBE_PORTAL || !next[0]) break;
         xSemaphoreTake(s_mux, portMAX_DELAY);
         bool added = epoch == s_uplink_epoch && captive_logic_add_page(s_logic, next);
         xSemaphoreGive(s_mux);
-        if (!added) return false;
+        if (!added) return;
         strlcpy(url, next, url_size);
     }
-    return true;
+    /* After the last hop url is a page that was added but not looked at. */
+    if (captive_url_parse(url, &page)) captive_ports_add(ports, page.port);
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    if (epoch == s_uplink_epoch) captive_logic_set_ports(s_logic, ports);
+    xSemaphoreGive(s_mux);
 }
 
 /* The portal just let us through. Everything that was waiting on the internet
@@ -347,7 +363,6 @@ static void captive_task(void *arg)
     char url[CAPTIVE_URL_MAX];
     char probe_url[CAPTIVE_PROBE_URL_MAX];
     bool portal_seen = false;   /* since the last time we were online */
-    bool hosts_known = false;   /* this portal's redirects were followed */
 
     for (;;) {
         xSemaphoreTake(s_mux, portMAX_DELAY);
@@ -359,7 +374,7 @@ static void captive_task(void *arg)
         xSemaphoreGive(s_mux);
 
         if (before == CAPTIVE_OFFLINE) {
-            portal_seen = hosts_known = false;
+            portal_seen = false;
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
@@ -374,12 +389,6 @@ static void captive_task(void *arg)
         bool stale = epoch != s_uplink_epoch;
         if (!stale) {
             s_checks++;
-            /* A new name may have pushed one of the others out of the list. */
-            captive_url_t page;
-            if (r == CAPTIVE_PROBE_PORTAL && captive_url_parse(url, &page) &&
-                !captive_logic_is_portal_host(s_logic, page.host)) {
-                hosts_known = false;
-            }
             captive_logic_probe(s_logic, r, url);
             captive_logic_tick(s_logic, now_ms());
             publish_locked();
@@ -388,7 +397,7 @@ static void captive_task(void *arg)
         bool window = s_logic->window_open;
         xSemaphoreGive(s_mux);
         if (stale) {
-            portal_seen = hosts_known = false;
+            portal_seen = false;
             continue;
         }
 
@@ -397,10 +406,10 @@ static void captive_task(void *arg)
         }
         if (after == CAPTIVE_PORTAL) {
             portal_seen = true;
-            if (!hosts_known && !window) hosts_known = learn_portal_hosts(url, sizeof url, resp, epoch);
+            if (!window) learn_portal_hosts(url, sizeof url, resp, epoch);
         }
         if (after == CAPTIVE_ONLINE && portal_seen) {
-            portal_seen = hosts_known = false;
+            portal_seen = false;
             if (!tunnel_up) on_signed_in();
         }
 

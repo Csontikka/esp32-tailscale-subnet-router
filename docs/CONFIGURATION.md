@@ -63,7 +63,10 @@ also with an exit node set. Everything else keeps to its usual path:
 The router's own checks always leave through the uplink, also with an exit
 node set and the tunnel up: a DNS lookup of the check address with the uplink's
 resolver and a plain HTTP request to it, for as long as the feature is on. The
-uplink's network and the operator of the check address see them.
+uplink's network and the operator of the check address see them. While the
+network answers with a sign-in page and no window is open, each check also
+follows that page's redirects, up to four, to see which hosts and ports it uses
+now.
 
 Redirects inside an `https://` page cannot be read, so a page that moves on
 to another host from there may need that host as an extra host. The sign-in
