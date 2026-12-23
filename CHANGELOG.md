@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.47] — 2026-12-23
+
+### Changed
+- **Less work per WireGuard packet** (microlink #4 and #6, by tburman). A burst of received packets is read without a `select()` call per packet, and the WireGuard task wakes for the next packet instead of sleeping a fixed 10 ms. On a link where the CPU is the limit this raises throughput; on the test link here, which is limited elsewhere, there was no measurable change.
+- **The microlink fork also builds under ESP-IDF 6.1** (mbedTLS 4). The control channel uses the ChaCha20-Poly1305 that WireGuard already carries, the relay's TLS takes its random numbers from the stack on mbedTLS 4, and the WireGuard device is no longer kept in a field of the network interface that ESP-IDF 6.1 writes to. This firmware stays on ESP-IDF 5.5; nothing changes for it.
+
+### Removed
+- **The remote console** (#27, reported by tburman). Nothing in the firmware could turn it on, yet it reserved an 8 KB buffer in internal RAM and intercepted every `printf`. Free internal RAM with the tunnel up went from 39 KB to 48 KB on the reference router.
+
+### Fixed
+- A peer that stops advertising its subnet routes is now logged; before, its allowed ranges changed without a line in the log.
+
 ## [0.1.46] — 2026-12-22
 
 ### Security
