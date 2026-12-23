@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- The NAT type is measured again after a reconnect or a change of the public address. It used to keep the first network's answer after roaming to another uplink.
+
 ## [0.1.49] — 2026-12-23
 
 ### Added
