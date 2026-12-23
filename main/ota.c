@@ -112,7 +112,10 @@ esp_err_t ota_upload_handler(httpd_req_t *req)
         int got  = httpd_req_recv(req, buf, want);
         /* Erasing the partition stalls WiFi for seconds, and the sender's
          * TCP backs off past the server's receive timeout. Keep waiting. */
-        if (got == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts <= OTA_RX_TIMEOUTS_MAX) continue;
+        if (got == HTTPD_SOCK_ERR_TIMEOUT && timeouts < OTA_RX_TIMEOUTS_MAX) {
+            timeouts++;
+            continue;
+        }
         timeouts = 0;
         if (got <= 0) {
             esp_ota_abort(h);
