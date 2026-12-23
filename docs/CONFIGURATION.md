@@ -44,12 +44,26 @@ also with an exit node set. Everything else keeps to its usual path:
 - The page's hosts are the ones in the redirects the router received, plus
   the extra hosts. The DNS relay asks the uplink's resolver about these names
   only, so clients have to use the relay (the default).
-- The route hook lets packets through to the addresses in those answers only.
-  They are the network's own answers: during the window it decides which
-  address stands behind the page's names, and any traffic to that address
-  leaves outside the tunnel.
-- A tailnet peer's address always stays in the tunnel. So does an accepted
-  route, unless the page is on the uplink's own subnet.
+- The names are fixed when the window opens and shown in the sign-in bar. A
+  page that turns up later needs **Stop** and a new **Sign in**.
+- AP clients get through to the addresses in those answers only, over TCP
+  to port 80, 443 and any other port the redirects named. With an exit node
+  set, anything else they send to these addresses is dropped, unless it could
+  leave outside the tunnel without a sign-in too (LAN bypass).
+- The addresses are the network's own answers: during the window it decides
+  which address stands behind the page's names, and web requests to that
+  address leave outside the tunnel.
+- With an exit node set, the DNS relay's own upstream is never let through,
+  whatever the network answers. The relay drops its cache when a window opens
+  and when it closes; the addresses are forgotten when it closes.
+- A tailnet peer's address always stays in the tunnel, and so does the rest of
+  100.64.0.0/10, unless the page is on the uplink's own subnet. The same goes
+  for accepted routes.
+
+The router's own checks always leave through the uplink, also with an exit
+node set and the tunnel up: a DNS lookup of the check address with the uplink's
+resolver and a plain HTTP request to it, for as long as the feature is on. The
+uplink's network and the operator of the check address see them.
 
 Redirects inside an `https://` page cannot be read, so a page that moves on
 to another host from there may need that host as an extra host. The sign-in

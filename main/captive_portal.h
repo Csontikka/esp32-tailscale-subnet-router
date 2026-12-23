@@ -3,8 +3,8 @@
  *
  * With an exit node set, client traffic only leaves through the tunnel, and
  * the tunnel cannot come up until somebody has signed in. While a sign-in
- * window is open, the route hook sends packets for the portal's own addresses
- * out of the uplink, and the DNS relay asks the uplink's resolver about the
+ * window is open, the route hook sends web requests from AP clients to the
+ * portal's own addresses out of the uplink, and the DNS relay asks the uplink's resolver about the
  * portal's own host names. Everything else stays in the tunnel or is dropped.
  *
  * Off by default. Off means no probe is sent and no task runs.
@@ -39,9 +39,10 @@ void captive_portal_init(void);
 /* From the WiFi event handler: uplink got an address / lost the link. */
 void captive_portal_uplink(bool up);
 
-/* May a client packet to this address leave outside the tunnel? Lock-free;
- * called per packet from the route hook. */
+/* May an AP client's web request to this address, and to this TCP port, leave
+ * outside the tunnel? Lock-free; called per packet from the route hook. */
 bool captive_portal_allows(uint32_t dst_nbo);
+bool captive_portal_allows_port(uint16_t port);
 
 void captive_portal_get(captive_info_t *out);
 

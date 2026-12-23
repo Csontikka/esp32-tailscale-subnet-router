@@ -7,8 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Added
-- **Sign-in pages on hotel and airport Wi-Fi** (#26). Off by default (Network → Wi-Fi sign-in). When on, the router checks over plain HTTP whether the uplink's network answers with a sign-in page instead of the internet, and the Status page then shows a **Sign in** button. For up to 10 minutes, or until the internet works, AP clients can reach that page outside the tunnel. With an exit node set nothing else gets out: the route hook lets through only the addresses that the uplink's resolver gave for the page's own host names, and the DNS relay asks that resolver about those names only. Hosts come from the redirects the router can read; more can be added by hand. Tailnet peers always keep the tunnel, and so do accepted routes, except for a page on the uplink's own subnet.
-||||||| 19e52ee
+- **Sign-in pages on hotel and airport Wi-Fi** (#26). Off by default (Network → Wi-Fi sign-in). When on, the router checks over plain HTTP whether the uplink's network answers with a sign-in page instead of the internet, and the Status page then shows a **Sign in** button. For up to 10 minutes, or until the internet works, AP clients can reach that page outside the tunnel. With an exit node set nothing else of theirs gets out: only TCP to ports 80, 443 and the port of the page's own address, and only to the addresses that the uplink's resolver gave for the page's host names. The DNS relay asks that resolver about those names only; all other lookups stay in the tunnel. The names are fixed when the sign-in starts and shown next to the button. Hosts come from the redirects the router can read; more can be added by hand. Tailnet peers always keep the tunnel, and so do accepted routes, except for a page on the uplink's own subnet.
 
 ## [0.1.47] — 2026-12-23
 

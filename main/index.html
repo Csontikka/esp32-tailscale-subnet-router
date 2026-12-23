@@ -3535,12 +3535,14 @@
       s_captive = c;
       var canSignIn = c.state === 'portal' || (c.state === 'no_internet' && !!(c.found_hosts || c.extra_hosts));
       var show = c.enabled && (canSignIn || c.window_open);
+      var hosts = [c.found_hosts, c.extra_hosts].filter(Boolean).join(',').replace(/,/g, ', ');
       document.getElementById('captive-title').textContent =
         c.state === 'portal' ? 'This Wi-Fi needs a sign-in.' : 'This Wi-Fi has no internet.';
       document.getElementById('captive-detail').textContent = c.window_open
         ? 'The sign-in page is reachable for ' + Math.max(1, Math.ceil(c.window_left_s / 60)) +
-          ' more min, or until the internet works. All other traffic keeps to its usual path.'
-        : 'Signing in makes the sign-in page, and nothing else, reachable outside the tunnel.';
+          ' more min, or until the internet works: ' + hosts + '. All other traffic keeps to its usual path.'
+        : 'Signing in makes the sign-in page, and nothing else, reachable outside the tunnel' +
+          (hosts ? ': ' + hosts : '') + '.';
       document.getElementById('captive-close').style.display  = c.window_open ? '' : 'none';
       document.getElementById('captive-banner').style.display = show ? 'flex' : 'none';
 

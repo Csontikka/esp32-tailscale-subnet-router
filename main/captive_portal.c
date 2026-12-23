@@ -70,6 +70,7 @@ static volatile bool     s_window;
 static volatile uint32_t s_window_ends_ms;                   /* low 32 bits */
 static volatile uint32_t s_portal_ips[PORTAL_IPS_MAX];       /* 0 = free */
 static int               s_portal_ip_next;
+static volatile uint16_t s_portal_ports[CAPTIVE_PORTS_MAX];  /* besides 80 and 443 */
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -85,8 +86,6 @@ static void add_ip_locked(uint32_t ip_nbo)
     s_portal_ip_next = (s_portal_ip_next + 1) % PORTAL_IPS_MAX;
 }
 
-/* Kept from one window to the next on the same uplink: a client may still have
- * the portal's address cached and not ask the relay again. */
 static void forget_ips_locked(void)
 {
     for (int i = 0; i < PORTAL_IPS_MAX; i++) s_portal_ips[i] = 0;
@@ -115,12 +114,16 @@ static void add_literal_ips_locked(const char *hosts)
 static void publish_locked(void)
 {
     if (s_logic->window_open) {
+        for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) s_portal_ports[i] = s_logic->found_ports[i];
         add_literal_ips_locked(s_logic->found_hosts);
         add_literal_ips_locked(s_logic->extra_hosts);
     }
     s_window_ends_ms = (uint32_t)s_logic->window_ends_ms;
     if (s_window != s_logic->window_open) {
         s_window = s_logic->window_open;
+        if (!s_window) forget_ips_locked();
+        /* Nothing learned on one side of the window may answer on the other. */
+        dns_relay_flush_cache();
         ESP_LOGW(TAG, "sign-in window %s", s_window
                  ? "OPEN - the sign-in page is reachable outside the tunnel" : "closed");
     }
@@ -136,8 +139,21 @@ static bool window_is_open(void)
 bool captive_portal_allows(uint32_t dst_nbo)
 {
     if (dst_nbo == 0 || !window_is_open()) return false;
+    /* A portal can name any address. Were this one let through, clients that
+     * ask it over HTTPS would leave the tunnel. */
+    if (dst_nbo == dns_relay_tunnel_upstream()) return false;
     for (int i = 0; i < PORTAL_IPS_MAX; i++) {
         if (s_portal_ips[i] == dst_nbo) return true;
+    }
+    return false;
+}
+
+bool captive_portal_allows_port(uint16_t port)
+{
+    if (port == 80 || port == 443) return true;
+    if (port == 0) return false;
+    for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) {
+        if (s_portal_ports[i] == port) return true;
     }
     return false;
 }
@@ -266,23 +282,20 @@ static captive_probe_result_t probe_all(const char *custom_url, char *resp,
 }
 
 /* Many portals send the browser on to another host. Follow the redirects that
- * can be read without TLS, so those hosts are reachable as well. url is
- * overwritten. */
-static void learn_portal_hosts(char *url, size_t url_size, char *resp, uint32_t epoch)
+ * can be read without TLS, so those hosts are reachable as well. False when a
+ * window opened meanwhile, which freezes the list. url is overwritten. */
+static bool learn_portal_hosts(char *url, size_t url_size, char *resp, uint32_t epoch)
 {
     char next[CAPTIVE_URL_MAX];
     for (int hop = 0; hop < PORTAL_HOPS_MAX; hop++) {
-        if (probe_one(url, resp, next, sizeof next) != CAPTIVE_PROBE_PORTAL || !next[0]) return;
+        if (probe_one(url, resp, next, sizeof next) != CAPTIVE_PROBE_PORTAL || !next[0]) return true;
         xSemaphoreTake(s_mux, portMAX_DELAY);
-        bool stale = epoch != s_uplink_epoch;
-        if (!stale) {
-            captive_logic_add_page(s_logic, next);
-            publish_locked();
-        }
+        bool added = epoch == s_uplink_epoch && captive_logic_add_page(s_logic, next);
         xSemaphoreGive(s_mux);
-        if (stale) return;
+        if (!added) return false;
         strlcpy(url, next, url_size);
     }
+    return true;
 }
 
 /* The portal just let us through. Everything that was waiting on the internet
@@ -334,6 +347,7 @@ static void captive_task(void *arg)
     char url[CAPTIVE_URL_MAX];
     char probe_url[CAPTIVE_PROBE_URL_MAX];
     bool portal_seen = false;   /* since the last time we were online */
+    bool hosts_known = false;   /* this portal's redirects were followed */
 
     for (;;) {
         xSemaphoreTake(s_mux, portMAX_DELAY);
@@ -345,7 +359,7 @@ static void captive_task(void *arg)
         xSemaphoreGive(s_mux);
 
         if (before == CAPTIVE_OFFLINE) {
-            portal_seen = false;
+            portal_seen = hosts_known = false;
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
@@ -360,6 +374,12 @@ static void captive_task(void *arg)
         bool stale = epoch != s_uplink_epoch;
         if (!stale) {
             s_checks++;
+            /* A new name may have pushed one of the others out of the list. */
+            captive_url_t page;
+            if (r == CAPTIVE_PROBE_PORTAL && captive_url_parse(url, &page) &&
+                !captive_logic_is_portal_host(s_logic, page.host)) {
+                hosts_known = false;
+            }
             captive_logic_probe(s_logic, r, url);
             captive_logic_tick(s_logic, now_ms());
             publish_locked();
@@ -368,7 +388,7 @@ static void captive_task(void *arg)
         bool window = s_logic->window_open;
         xSemaphoreGive(s_mux);
         if (stale) {
-            portal_seen = false;
+            portal_seen = hosts_known = false;
             continue;
         }
 
@@ -376,11 +396,11 @@ static void captive_task(void *arg)
             ESP_LOGW(TAG, "uplink: %s -> %s", captive_state_name(before), captive_state_name(after));
         }
         if (after == CAPTIVE_PORTAL) {
-            if (!portal_seen) learn_portal_hosts(url, sizeof url, resp, epoch);
             portal_seen = true;
+            if (!hosts_known && !window) hosts_known = learn_portal_hosts(url, sizeof url, resp, epoch);
         }
         if (after == CAPTIVE_ONLINE && portal_seen) {
-            portal_seen = false;
+            portal_seen = hosts_known = false;
             if (!tunnel_up) on_signed_in();
         }
 
@@ -447,7 +467,6 @@ static void restart_locked(void)
     s_uplink_epoch++;
     captive_logic_uplink(s_logic, s_enabled && s_uplink_up);
     publish_locked();
-    forget_ips_locked();
 }
 
 void captive_portal_uplink(bool up)
@@ -539,10 +558,8 @@ esp_err_t captive_portal_set_extra_hosts(const char *hosts)
     xSemaphoreTake(s_mux, portMAX_DELAY);
     bool ok = captive_logic_set_extra(s_logic, hosts);
     if (ok) {
-        /* A removed host must not stay reachable. Not in the middle of a
-         * sign-in, though: a host is usually added then, and the client may
-         * not look the others up again. */
-        if (!s_logic->window_open) forget_ips_locked();
+        /* A host removed during a sign-in stays reachable until the window
+         * closes: its address may serve the others too. */
         publish_locked();
     }
     xSemaphoreGive(s_mux);

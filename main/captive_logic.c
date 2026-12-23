@@ -86,6 +86,20 @@ static bool list_add(char *list, const char *name, size_t nlen)
     return true;
 }
 
+static int list_count(const char *list)
+{
+    int n = *list != '\0';
+    for (; *list; list++) n += *list == ',';
+    return n;
+}
+
+static void list_drop_first(char *list)
+{
+    size_t len = strcspn(list, ",");
+    if (list[len] == ',') len++;
+    memmove(list, list + len, strlen(list + len) + 1);
+}
+
 /* ───────────────────── Probe classification ───────────────────── */
 
 /* Find a header's value in the header block. Returns its start and sets *vlen,
@@ -172,14 +186,35 @@ void captive_logic_uplink(captive_logic_t *l, bool up)
     l->window_open    = false;
     l->portal_url[0]  = '\0';
     l->found_hosts[0] = '\0';
+    memset(l->found_ports, 0, sizeof l->found_ports);
     l->state          = up ? CAPTIVE_CHECKING : CAPTIVE_OFFLINE;
 }
 
-void captive_logic_add_page(captive_logic_t *l, const char *url)
+static void add_port(captive_logic_t *l, uint16_t port)
+{
+    if (port == 80 || port == 443) return;
+    for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) {
+        if (l->found_ports[i] == port) return;
+    }
+    memmove(l->found_ports + 1, l->found_ports, sizeof l->found_ports - sizeof l->found_ports[0]);
+    l->found_ports[0] = port;
+}
+
+/* The oldest entries make room: some portals make up a new name for every
+ * request, and only the latest one leads to a page. */
+bool captive_logic_add_page(captive_logic_t *l, const char *url)
 {
     captive_url_t u;
-    if (l->state != CAPTIVE_OFFLINE && captive_url_parse(url, &u))
-        list_add(l->found_hosts, u.host, strlen(u.host));
+    if (l->state == CAPTIVE_OFFLINE || l->window_open || !captive_url_parse(url, &u)) return false;
+    size_t len = strlen(u.host);
+    if (!list_has(l->found_hosts, u.host, len)) {
+        while (list_count(l->found_hosts) >= CAPTIVE_FOUND_MAX ||
+               !list_add(l->found_hosts, u.host, len)) {
+            list_drop_first(l->found_hosts);
+        }
+    }
+    add_port(l, u.port);
+    return true;
 }
 
 void captive_logic_probe(captive_logic_t *l, captive_probe_result_t r, const char *url)
@@ -196,6 +231,8 @@ void captive_logic_probe(captive_logic_t *l, captive_probe_result_t r, const cha
 
     case CAPTIVE_PROBE_PORTAL:
         l->state = CAPTIVE_PORTAL;
+        /* The window stays with the page it was opened for. */
+        if (l->window_open) break;
         strncpy(l->portal_url, url ? url : "", sizeof l->portal_url - 1);
         l->portal_url[sizeof l->portal_url - 1] = '\0';
         captive_logic_add_page(l, l->portal_url);

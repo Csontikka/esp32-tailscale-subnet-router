@@ -83,7 +83,11 @@ typedef struct {
 } dns_relay_portal_t;
 void dns_relay_set_portal(const dns_relay_portal_t *p);
 
-/* Drop every cached answer. */
+/* The resolver the relay asks while an exit node is set (network order), or 0
+ * without one. Safe to call per packet. */
+uint32_t dns_relay_tunnel_upstream(void);
+
+/* Drop every cached answer, and do not cache those still on their way. */
 void dns_relay_flush_cache(void);
 
 /* Runtime snapshot of the SPIRAM response cache + forwarder, for the

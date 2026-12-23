@@ -61,6 +61,7 @@
 #define DNS_CACHE_TTL_MIN_S     10
 #define DNS_CACHE_TTL_MAX_S     3600
 #define DNS_CACHE_TTL_NEG_S     15       /* empty / NXDOMAIN brief negative cache */
+#define PORTAL_TTL_MAX_S        30       /* what clients may cache of a sign-in page */
 
 #define DNS_RELAY_NVS_NS        "tsr"
 #define KEY_ENABLED             "dns_relay_en"
@@ -94,6 +95,7 @@ typedef struct {
     struct sockaddr_in client;
     socklen_t          client_len;
     int                qlen;
+    uint32_t           cache_gen;             /* s_cache_gen when the query left */
     uint8_t            q[DNS_RELAY_BUF_SIZE];
 } dns_work_t;
 static QueueHandle_t s_workq = NULL;
@@ -108,6 +110,7 @@ typedef struct {
 } dns_cache_entry_t;
 static dns_cache_entry_t *s_cache = NULL;       /* SPIRAM */
 static SemaphoreHandle_t  s_cache_mtx = NULL;
+static volatile uint32_t  s_cache_gen = 0;      /* counts flushes; written under s_cache_mtx */
 
 /* Diagnostics counters. Unlocked: a torn increment only skews a stat by one,
  * which is irrelevant — the cache *data* is what the mutex protects. */
@@ -118,6 +121,12 @@ void dns_relay_set_tunnel(const dns_relay_tunnel_t *t) { s_tunnel = t; }
 
 static const dns_relay_portal_t *s_portal = NULL;
 void dns_relay_set_portal(const dns_relay_portal_t *p) { s_portal = p; }
+
+uint32_t dns_relay_tunnel_upstream(void)
+{
+    if (!s_tunnel || !s_tunnel->in_use()) return 0;
+    return s_upstream_nbo ? s_upstream_nbo : PP_HTONL(DEFAULT_FALLBACK_UPSTREAM);
+}
 
 /* The resolver the uplink's DHCP server gave us, or 0. */
 static uint32_t uplink_resolver(void)
@@ -134,8 +143,9 @@ static uint32_t uplink_resolver(void)
  * serve garbage). */
 static uint32_t pick_upstream(void)
 {
+    uint32_t tunnel = dns_relay_tunnel_upstream();
+    if (tunnel) return tunnel;
     if (s_upstream_nbo) return s_upstream_nbo;
-    if (s_tunnel && s_tunnel->in_use()) return PP_HTONL(DEFAULT_FALLBACK_UPSTREAM);
     uint32_t learned = uplink_resolver();
     return learned ? learned : PP_HTONL(DEFAULT_FALLBACK_UPSTREAM);
 }
@@ -181,7 +191,8 @@ static int dns_question_len(const uint8_t *p, int len)
 {
     if (len < 12 + 5) return 0;          /* header + at least root(1) + qtype/qclass(4) */
     int i = 12;
-    while (i < len) {
+    for (;;) {
+        if (i >= len) return 0;              /* cut off before the root label */
         uint8_t c = p[i];
         if (c == 0) { i += 1 + 4; break; }   /* root label terminator + qtype + qclass */
         if (c & 0xC0) return 0;              /* compression / reserved in a question */
@@ -244,8 +255,10 @@ static bool is_portal_query(const uint8_t *q, int qlen, char *name, int name_siz
     return s_portal && dns_question_name(q, qlen, name, name_size) && s_portal->is_portal(name);
 }
 
-/* Report every A record of a portal answer. qlen as for dns_resp_ttl(). */
-static void portal_learn(const char *name, const uint8_t *p, int len, int qlen)
+/* Report every A record of a portal answer, and cap its TTL: the address is
+ * forgotten when the sign-in window closes, so a client that signs in again
+ * has to come back and ask. qlen as for dns_resp_ttl(). */
+static void portal_learn(const char *name, uint8_t *p, int len, int qlen)
 {
     int an = (p[6] << 8) | p[7];
     int i = 12 + qlen;
@@ -258,6 +271,11 @@ static void portal_learn(const char *name, const uint8_t *p, int len, int qlen)
         i += 10;
         if (i + rdlen > len) return;
         if (type == 1 && class == 1 && rdlen == 4) {
+            uint8_t *ttl = p + i - 6;
+            if (ttl[0] || ttl[1] || ttl[2] || ttl[3] > PORTAL_TTL_MAX_S) {
+                ttl[0] = ttl[1] = ttl[2] = 0;
+                ttl[3] = PORTAL_TTL_MAX_S;
+            }
             uint32_t ip_nbo;
             memcpy(&ip_nbo, p + i, 4);
             s_portal->learned(name, ip_nbo);
@@ -328,13 +346,17 @@ static bool cache_get(const uint8_t *q, int key_len, uint8_t *out, int *out_len)
 }
 
 static void cache_put(const uint8_t *q, int key_len,
-                      const uint8_t *resp, int resp_len, uint32_t ttl_s)
+                      const uint8_t *resp, int resp_len, uint32_t ttl_s, uint32_t gen)
 {
     if (!s_cache || !s_cache_mtx) return;
     if (key_len <= 0 || key_len > DNS_CACHE_KEY_MAX) return;
     if (resp_len <= 0 || resp_len > DNS_RELAY_BUF_SIZE) return;
     uint32_t slot = fnv1a(q + 12, key_len) % DNS_CACHE_ENTRIES;
     xSemaphoreTake(s_cache_mtx, portMAX_DELAY);
+    if (gen != s_cache_gen) {          /* asked before a flush: as stale as what it dropped */
+        xSemaphoreGive(s_cache_mtx);
+        return;
+    }
     dns_cache_entry_t *e = &s_cache[slot];
     bool was_other = (e->expiry_us != 0 &&
                       !(e->key_len == key_len && memcmp(e->key, q + 12, key_len) == 0));
@@ -352,6 +374,7 @@ void dns_relay_flush_cache(void)
 {
     if (!s_cache || !s_cache_mtx) return;
     xSemaphoreTake(s_cache_mtx, portMAX_DELAY);
+    s_cache_gen++;
     for (int i = 0; i < DNS_CACHE_ENTRIES; i++) s_cache[i].expiry_us = 0;
     xSemaphoreGive(s_cache_mtx);
 }
@@ -377,7 +400,7 @@ static void deliver(const dns_work_t *w, uint8_t *r, int rlen, bool cacheable)
     int kl = cacheable && !cut && dns_is_std_query(w->q, w->qlen) ? dns_question_len(w->q, w->qlen) : 0;
     if (kl > 0) {
         uint32_t ttl = dns_resp_ttl(r, rlen, kl);
-        if (ttl) cache_put(w->q, kl, r, rlen, ttl);
+        if (ttl) cache_put(w->q, kl, r, rlen, ttl, w->cache_gen);
     }
 }
 
@@ -407,6 +430,7 @@ static void worker_task(void *arg)
         dns_work_t *w = NULL;
         if (xQueueReceive(s_workq, &w, portMAX_DELAY) != pdTRUE || !w) continue;
 
+        w->cache_gen = s_cache_gen;
         /* Read once: the path is chosen for this address. */
         const bool portal = is_portal_query(w->q, w->qlen, name, sizeof name);
         const uint32_t upstream = portal ? uplink_resolver() : pick_upstream();

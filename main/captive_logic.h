@@ -17,6 +17,8 @@
 #define CAPTIVE_URL_MAX   1024
 #define CAPTIVE_HOST_MAX  128
 #define CAPTIVE_HOSTS_MAX 512   /* a comma-separated list of hosts */
+#define CAPTIVE_FOUND_MAX 8     /* hosts taken from redirects; the oldest makes room */
+#define CAPTIVE_PORTS_MAX 4     /* ports taken from redirects, besides 80 and 443 */
 
 /* The longest a sign-in window stays open when nobody finishes the sign-in. */
 #define CAPTIVE_WINDOW_MS (10 * 60 * 1000)
@@ -49,6 +51,7 @@ typedef struct {
     int64_t         window_ends_ms;
     char            portal_url[CAPTIVE_URL_MAX];
     char            found_hosts[CAPTIVE_HOSTS_MAX];   /* seen in redirects on this uplink */
+    uint16_t        found_ports[CAPTIVE_PORTS_MAX];   /* the same, other than 80 and 443; 0 = free */
     char            extra_hosts[CAPTIVE_HOSTS_MAX];   /* entered by the operator */
 } captive_logic_t;
 
@@ -73,8 +76,10 @@ void captive_logic_uplink(captive_logic_t *l, bool up);
  * while offline: a probe can finish after its link has gone. */
 void captive_logic_probe(captive_logic_t *l, captive_probe_result_t r, const char *url);
 
-/* Add the host of a page the portal redirected to. */
-void captive_logic_add_page(captive_logic_t *l, const char *url);
+/* Add the host and port of a page the portal redirected to. False, adding
+ * nothing, while the window is open: what the operator allowed must not grow
+ * by the network's doing. */
+bool captive_logic_add_page(captive_logic_t *l, const char *url);
 
 /* Replace the operator's list. False, changing nothing, if an entry is not a
  * plain host name or IPv4 address, or the list is too long. */
