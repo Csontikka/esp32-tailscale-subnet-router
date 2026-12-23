@@ -25,6 +25,37 @@ Up to **5** networks, tried in order. Per network:
 | **Static IP** *(optional)* | `ip` / `mask` / `gw` / `dns`; empty = DHCP. |
 | **WPA2-Enterprise (EAP)** *(optional)* | Method, phase-2, identity/username/password, optional CA bundle. |
 
+## Network → Wi-Fi sign-in (hotels, airports)
+
+| Field | Default | Meaning |
+|---|---|---|
+| **Look for a sign-in page on the uplink** | off | Off: no check is sent. On: the router requests a small page over plain HTTP, every 15 s until the internet works and every 2 min after that. |
+| **Extra hosts of the sign-in page** | — | Comma-separated host names or IPv4 addresses, matched exactly. Needed when the page loads parts from hosts the router did not find itself. |
+| **Check address** | Google, Cloudflare | A plain `http://` address that answers `204`. Needed where the built-in ones are blocked. |
+
+When the network answers with a sign-in page, the Status page shows a
+**Sign in** button. It opens the page in a new tab and starts a sign-in
+window that ends when the internet works, when you press **Stop**, when the
+uplink drops, or after 10 minutes.
+
+During the window, AP clients reach the sign-in page outside the tunnel,
+also with an exit node set. Everything else keeps to its usual path:
+
+- The page's hosts are the ones in the redirects the router received, plus
+  the extra hosts. The DNS relay asks the uplink's resolver about these names
+  only, so clients have to use the relay (the default).
+- The route hook lets packets through to the addresses in those answers only.
+  They are the network's own answers: during the window it decides which
+  address stands behind the page's names, and any traffic to that address
+  leaves outside the tunnel.
+- A tailnet peer's address always stays in the tunnel. So does an accepted
+  route, unless the page is on the uplink's own subnet.
+
+Redirects inside an `https://` page cannot be read, so a page that moves on
+to another host from there may need that host as an extra host. The sign-in
+pop-up of phones and laptops may not appear with an exit node set; use the
+button.
+
 ## Network → Access Point (AP)
 
 | Field | Default | Meaning |

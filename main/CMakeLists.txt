@@ -47,6 +47,8 @@ idf_component_register(SRCS "main.c"
                             "mac_deny.c"
                             "reset_history.c"
                             "ota.c"
+                            "captive_logic.c"
+                            "captive_portal.c"
                             "index_html_data.c"
                     PRIV_REQUIRES esp_wifi nvs_flash esp_event esp_netif esp_timer
                                   lwip microlink wpa_supplicant

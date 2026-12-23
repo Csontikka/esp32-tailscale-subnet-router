@@ -441,6 +441,8 @@ key); disable it for the tailnet or pre-authorize the node.
 - **Exit node fails closed.** By design — when a selected exit node is
   unreachable, AP-client internet traffic stops rather than leaking to
   the local uplink. Clear the exit node to restore direct internet.
+  The one exception is the page of a hotel-style Wi-Fi sign-in, while you
+  sign in: see [Wi-Fi sign-in](docs/CONFIGURATION.md#network--wi-fi-sign-in-hotels-airports).
 - **Tailnet lock unsupported.** Headscale over HTTPS needs a public-CA
   certificate (self-signed is rejected).
 - **No post-quantum key exchange.** Tailscale 1.106 and later add an

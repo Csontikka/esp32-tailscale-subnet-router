@@ -1567,6 +1567,20 @@
         <span style="color:var(--warning); font-weight:var(--weight-semibold);">View →</span>
       </div>
 
+      <!-- Captive portal: the uplink wants a sign-in. Filled by applyCaptive(). -->
+      <div id="captive-banner" class="card mb-4" role="status"
+           style="display:none; padding:0.75rem 1rem; align-items:center; flex-wrap:wrap; gap:0.75rem;
+                  background:var(--warning-muted); border:1px solid var(--warning-border);">
+        <div style="flex:1; min-width:14rem;">
+          <strong id="captive-title"></strong>
+          <div class="form-hint" id="captive-detail"></div>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button class="btn btn-primary btn-md"   type="button" id="captive-signin">Sign in</button>
+          <button class="btn btn-secondary btn-md" type="button" id="captive-close">Stop</button>
+        </div>
+      </div>
+
       <!-- Row 1: Uplink + AP (side by side on tablet+) -->
       <div class="grid grid-cols-2 mb-4">
 
@@ -1884,6 +1898,41 @@
           <div class="form-footer-actions">
             <button class="btn btn-secondary btn-md" id="net-sta-reload">Reload</button>
             <button class="btn btn-primary btn-md" id="net-sta-save" disabled>Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Wi-Fi sign-in (captive portal) ===== -->
+      <div class="card mt-4">
+        <div class="card-header">
+          <div class="card-header-left">
+            <span class="card-title">Wi-Fi sign-in (hotels, airports)</span>
+          </div>
+          <span class="badge badge-neutral" id="net-captive-badge">—</span>
+        </div>
+        <div class="card-body">
+          <div class="form-group">
+            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+              <input type="checkbox" id="net-captive-enabled"> Look for a sign-in page on the uplink
+            </label>
+            <span class="form-hint">When one is found, the Status page shows a <strong>Sign in</strong> button. It makes the sign-in page, and nothing else, reachable outside the tunnel for up to 10 minutes.</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="net-captive-hosts">Extra hosts of the sign-in page</label>
+            <input class="input mono" type="text" id="net-captive-hosts" maxlength="511" placeholder="empty = only the ones found">
+            <span class="form-hint">Only needed when the page does not load completely. Comma-separated names, reachable while signing in. Found on this network: <span class="mono" id="net-captive-found">none</span></span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="net-captive-url">Check address</label>
+            <input class="input mono" type="text" id="net-captive-url" maxlength="127" placeholder="empty = built-in (Google, Cloudflare)">
+            <span class="form-hint">A plain <code class="mono">http://</code> address that answers 204. Only needed where the built-in ones are blocked.</span>
+          </div>
+        </div>
+        <div class="form-footer">
+          <span class="form-footer-hint">Applies immediately.</span>
+          <div class="form-footer-actions">
+            <button class="btn btn-secondary btn-md" type="button" id="net-captive-recheck">Check now</button>
+            <button class="btn btn-primary btn-md" type="button" id="net-captive-save" disabled>Save</button>
           </div>
         </div>
       </div>
@@ -3464,10 +3513,129 @@
 
       /* Surface the OTA banner if a newer release was seen. */
       updateOtaBanner(data.ota || {});
+      applyCaptive(data.captive);
 
       // Timestamp
       document.getElementById('status-updated').textContent = 'Last updated ' + new Date().toLocaleTimeString();
     }
+
+    /* =====================================================================
+     * CAPTIVE PORTAL: Status banner + Network card
+     * ===================================================================== */
+    var s_captive = {};
+    var s_captive_timer = null;
+    var CAPTIVE_LABEL = {
+      offline: ['No uplink', 'badge-neutral'], checking: ['Checking…', 'badge-info'],
+      online: ['Internet OK', 'badge-success'], portal: ['Sign-in needed', 'badge-warning'],
+      no_internet: ['No internet', 'badge-danger']
+    };
+
+    function applyCaptive(c) {
+      if (!c) return;
+      s_captive = c;
+      var canSignIn = c.state === 'portal' || (c.state === 'no_internet' && !!(c.found_hosts || c.extra_hosts));
+      var show = c.enabled && (canSignIn || c.window_open);
+      document.getElementById('captive-title').textContent =
+        c.state === 'portal' ? 'This Wi-Fi needs a sign-in.' : 'This Wi-Fi has no internet.';
+      document.getElementById('captive-detail').textContent = c.window_open
+        ? 'The sign-in page is reachable for ' + Math.max(1, Math.ceil(c.window_left_s / 60)) +
+          ' more min, or until the internet works. All other traffic keeps to its usual path.'
+        : 'Signing in makes the sign-in page, and nothing else, reachable outside the tunnel.';
+      document.getElementById('captive-close').style.display  = c.window_open ? '' : 'none';
+      document.getElementById('captive-banner').style.display = show ? 'flex' : 'none';
+
+      var lab   = c.enabled ? CAPTIVE_LABEL[c.state] || ['—', 'badge-neutral'] : ['Off', 'badge-neutral'];
+      var badge = document.getElementById('net-captive-badge');
+      badge.className   = 'badge ' + lab[1];
+      badge.textContent = lab[0];
+      document.getElementById('net-captive-found').textContent = (c.found_hosts || 'none').replace(/,/g, ', ');
+      document.getElementById('net-captive-recheck').disabled = !c.enabled || c.state === 'offline';
+      /* Leave unsaved edits alone when a background refresh lands. */
+      if (document.getElementById('net-captive-save').disabled) {
+        document.getElementById('net-captive-enabled').checked = !!c.enabled;
+        document.getElementById('net-captive-hosts').value     = c.extra_hosts || '';
+        document.getElementById('net-captive-url').value       = c.probe_url || '';
+      }
+
+      /* Follow along closely only while something is going on. */
+      clearTimeout(s_captive_timer);
+      if (show || (c.enabled && c.state === 'checking')) s_captive_timer = setTimeout(loadCaptive, 5000);
+    }
+
+    function captiveJson(r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
+      return r.json();
+    }
+    function loadCaptive() {
+      var was = s_captive.state;
+      return apiFetch('/api/captive').then(captiveJson)
+        .then(function (c) {
+          applyCaptive(c);
+          if (was === 'portal' && c.state === 'online') {
+            showToast('success', 'Signed in', 'The internet works now.', 5000);
+            fetchStatus();
+          }
+        })
+        .catch(function (e) {
+          /* Wi-Fi hiccup: keep following. After a 401 the login reloads. */
+          if (!e || e.message !== '401') s_captive_timer = setTimeout(loadCaptive, 5000);
+        });
+    }
+    function postCaptive(body) {
+      return apiFetch('/api/captive', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      }).then(captiveJson).then(function (c) { applyCaptive(c); return c; });
+    }
+    function captiveError(e) {
+      if (e && e.message === '401') return;
+      showToast('error', 'Wi-Fi sign-in', (e && e.message) || 'Request failed', 5000);
+    }
+
+    document.getElementById('captive-signin').addEventListener('click', function () {
+      /* The tab has to open inside the click, or the popup blocker eats it. */
+      var tab = window.open('', '_blank');
+      if (tab) tab.opener = null;
+      postCaptive({ action: 'open' }).then(function (c) {
+        var url = /^https?:\/\//i.test(c.portal_url || '') ? c.portal_url
+          : 'http://' + (c.found_hosts || c.extra_hosts).split(',')[0] + '/';
+        if (tab) tab.location.href = url; else window.location.href = url;
+      }).catch(function (e) { if (tab) tab.close(); captiveError(e); });
+    });
+    document.getElementById('captive-close').addEventListener('click', function () {
+      postCaptive({ action: 'close' }).catch(captiveError);
+    });
+    /* Wait for a check that finished after this moment (the counter moves),
+     * then say what it found, even when nothing changed. */
+    document.getElementById('net-captive-recheck').addEventListener('click', function () {
+      var btn = this, before = s_captive.checks, deadline = Date.now() + 25000;
+      btn.disabled = true;
+      function poll() {
+        apiFetch('/api/captive').then(captiveJson).then(function (c) {
+          if (c.checks === before && Date.now() < deadline) { setTimeout(poll, 1000); return; }
+          applyCaptive(c);
+          if (c.checks === before) showToast('error', 'Wi-Fi sign-in', 'The check did not finish. Try again in a moment.', 5000);
+          else showToast(c.state === 'online' ? 'success' : 'info', 'Checked just now', (CAPTIVE_LABEL[c.state] || ['—'])[0], 3000);
+        }).catch(function (e) { btn.disabled = false; captiveError(e); });
+      }
+      postCaptive({ action: 'recheck' }).then(function () { btn.disabled = true; setTimeout(poll, 1000); })
+        .catch(function (e) { btn.disabled = false; captiveError(e); });
+    });
+    ['net-captive-enabled', 'net-captive-hosts', 'net-captive-url'].forEach(function (id) {
+      document.getElementById(id).addEventListener('input', function () {
+        document.getElementById('net-captive-save').disabled = false;
+      });
+    });
+    document.getElementById('net-captive-save').addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      postCaptive({
+        enabled:     document.getElementById('net-captive-enabled').checked,
+        extra_hosts: document.getElementById('net-captive-hosts').value.trim(),
+        probe_url:   document.getElementById('net-captive-url').value.trim()
+      }).then(function () {
+        showToast('success', 'Saved', 'Wi-Fi sign-in settings are active.', 3000);
+      }).catch(function (e) { btn.disabled = false; captiveError(e); });
+    });
 
     /* Status-page firmware-update banner. Shown whenever the OTA poller
      * has seen a release newer than the running app. Auto-install on +
@@ -4373,6 +4541,8 @@
     }
 
     function loadNetwork() {
+      document.getElementById('net-captive-save').disabled = true;
+      loadCaptive();
       apiFetch('/api/network')
         .then(function (r) { return r.json(); })
         .then(function (d) {

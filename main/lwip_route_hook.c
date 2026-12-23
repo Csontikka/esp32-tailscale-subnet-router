@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "captive_portal.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
@@ -235,6 +236,20 @@ static struct netif *cgnat_local_exception(uint32_t dst_hbo, const char **why)
     return NULL;
 }
 
+/* The interface for a packet to the sign-in page of a captive portal, or NULL
+ * when dst is not one of its addresses or no sign-in window is open. Portals
+ * sit on private, CGNAT and public addresses alike, so this comes before those
+ * rules. A tailnet peer always keeps the tunnel, and so does an accepted route
+ * unless the address is on the uplink's own subnet. */
+static struct netif *portal_netif(uint32_t dst_hbo)
+{
+    if (!captive_portal_allows(lwip_htonl(dst_hbo))) return NULL;
+    if (dst_hbo >= 0xE0000000UL || is_tailnet_peer(dst_hbo)) return NULL;
+    struct netif *onlink = find_onlink_netif(dst_hbo);
+    if (onlink) return onlink;
+    return find_accepted_route(dst_hbo) ? NULL : find_sta_netif();
+}
+
 /* Fail closed: must a packet from an AP client to dst be dropped rather than
  * leave through the uplink? The route hook can only prefer an interface.
  * When the tunnel netif does not exist (before the control plane answered,
@@ -243,6 +258,7 @@ static struct netif *cgnat_local_exception(uint32_t dst_hbo, const char **why)
 static bool uplink_forbidden(uint32_t dst_hbo)
 {
     if (!tailscale_enabled) return false;
+    if (portal_netif(dst_hbo)) return false;
 
     if (ip_in_cgnat(dst_hbo)) {
         if (cgnat_local_exception(dst_hbo, NULL)) return false;
@@ -753,6 +769,8 @@ void lwip_route_hook_init(void)
  * reachable via the STA gateway).
  *
  * Order of precedence:
+ *   0. An address of a captive portal's sign-in page, while a sign-in window
+ *      is open: the uplink (portal_netif()).
  *   1. CGNAT dst (100.64.0.0/10) — always to wg netif (Phase 1.5c).
  *   2. Exit-node on AND lan_bypass on AND dst is in some non-wg netif's
  *      prefix → that netif.
@@ -800,6 +818,10 @@ struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,
     if (dest == NULL) return NULL;
     uint32_t dst_hbo = lwip_ntohl(dest->addr);
     uint32_t src_hbo = (src != NULL) ? lwip_ntohl(src->addr) : 0;
+
+    /* 0. The sign-in page of a captive portal, while signing in. */
+    struct netif *portal = portal_netif(dst_hbo);
+    if (portal != NULL) return portal;
 
     /* 1. Tailnet CGNAT -> WG, unless the address belongs to the uplink side
      * (see cgnat_local_exception). */
@@ -1041,6 +1063,13 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
             const ip4_addr_t *na = netif_ip4_addr(n);
             if (na && lwip_ntohl(na->addr) == src_hbo) { src_is_self = true; break; }
         }
+    }
+
+    struct netif *portal = portal_netif(dst_hbo);
+    if (portal != NULL) {
+        name_netif(portal, out_netif, out_netif_size);
+        snprintf(out, out_size, "Wi-Fi sign-in page, sign-in is allowed");
+        return;
     }
 
     /* 1. CGNAT (mirrors the hook, exception included). */

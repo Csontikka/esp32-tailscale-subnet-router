@@ -73,6 +73,19 @@ typedef struct {
 } dns_relay_tunnel_t;
 void dns_relay_set_tunnel(const dns_relay_tunnel_t *t);
 
+/* The sign-in page of a captive portal. A query for a name is_portal() accepts
+ * goes to the uplink's own resolver, outside the tunnel and past the cache;
+ * learned() gets every address in the answer before the client does. Set once,
+ * before dns_relay_init(). */
+typedef struct {
+    bool (*is_portal)(const char *name);
+    void (*learned)(const char *name, uint32_t ip_nbo);
+} dns_relay_portal_t;
+void dns_relay_set_portal(const dns_relay_portal_t *p);
+
+/* Drop every cached answer. */
+void dns_relay_flush_cache(void);
+
 /* Runtime snapshot of the SPIRAM response cache + forwarder, for the
  * diagnostics page. Counters are cumulative since boot. */
 typedef struct {
