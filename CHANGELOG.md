@@ -8,6 +8,19 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 - **Sign-in pages on hotel and airport Wi-Fi** (#26). Off by default (Network → Wi-Fi sign-in). When on, the router checks over plain HTTP whether the uplink's network answers with a sign-in page instead of the internet, and the Status page then shows a **Sign in** button. For up to 10 minutes, or until the internet works, AP clients can reach that page outside the tunnel. With an exit node set nothing else gets out: the route hook lets through only the addresses that the uplink's resolver gave for the page's own host names, and the DNS relay asks that resolver about those names only. Hosts come from the redirects the router can read; more can be added by hand. Tailnet peers always keep the tunnel, and so do accepted routes, except for a page on the uplink's own subnet.
+||||||| 19e52ee
+
+## [0.1.47] — 2026-12-23
+
+### Changed
+- **Less work per WireGuard packet** (microlink #4 and #6, by tburman). A burst of received packets is read without a `select()` call per packet, and the WireGuard task wakes for the next packet instead of sleeping a fixed 10 ms. On a link where the CPU is the limit this raises throughput; on the test link here, which is limited elsewhere, there was no measurable change.
+- **The microlink fork also builds under ESP-IDF 6.1** (mbedTLS 4). The control channel uses the ChaCha20-Poly1305 that WireGuard already carries, the relay's TLS takes its random numbers from the stack on mbedTLS 4, and the WireGuard device is no longer kept in a field of the network interface that ESP-IDF 6.1 writes to. This firmware stays on ESP-IDF 5.5; nothing changes for it.
+
+### Removed
+- **The remote console** (#27, reported by tburman). Nothing in the firmware could turn it on, yet it reserved an 8 KB buffer in internal RAM and intercepted every `printf`. Free internal RAM with the tunnel up went from 39 KB to 48 KB on the reference router.
+
+### Fixed
+- A peer that stops advertising its subnet routes is now logged; before, its allowed ranges changed without a line in the log.
 
 ## [0.1.46] — 2026-12-22
 
