@@ -190,9 +190,11 @@ void captive_logic_uplink(captive_logic_t *l, bool up)
     l->state          = up ? CAPTIVE_CHECKING : CAPTIVE_OFFLINE;
 }
 
+/* 80 and 443 are always allowed. No other port below 1024 is: a portal must not
+ * get SSH or mail let through by naming it in a redirect. */
 static void add_port(captive_logic_t *l, uint16_t port)
 {
-    if (port == 80 || port == 443) return;
+    if (port < 1024) return;
     for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) {
         if (l->found_ports[i] == port) return;
     }

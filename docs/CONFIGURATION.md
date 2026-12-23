@@ -44,15 +44,15 @@ also with an exit node set. Everything else keeps to its usual path:
 - The page's hosts are the ones in the redirects the router received, plus
   the extra hosts. The DNS relay asks the uplink's resolver about these names
   only, so clients have to use the relay (the default).
-- The names are fixed when the window opens and shown in the sign-in bar. A
-  page that turns up later needs **Stop** and a new **Sign in**.
+- The names and ports are fixed when the window opens and shown in the sign-in
+  bar. A page that turns up later needs **Stop** and a new **Sign in**.
 - AP clients get through to the addresses in those answers only, over TCP
-  to port 80, 443 and any other port the redirects named. With an exit node
-  set, anything else they send to these addresses is dropped, unless it could
-  leave outside the tunnel without a sign-in too (LAN bypass).
-- The addresses are the network's own answers: during the window it decides
-  which address stands behind the page's names, and web requests to that
-  address leave outside the tunnel.
+  to port 80, 443 and any port from 1024 up that the redirects named. With an
+  exit node set, anything else they send to these addresses is dropped, unless
+  it could leave outside the tunnel without a sign-in too (LAN bypass).
+- What remains open during the window: web traffic from AP clients to the
+  addresses the portal names, up to 16, leaves outside the tunnel, whatever is
+  behind them. The network's own answers decide which addresses those are.
 - With an exit node set, the DNS relay's own upstream is never let through,
   whatever the network answers. The relay drops its cache when a window opens
   and when it closes; the addresses are forgotten when it closes.

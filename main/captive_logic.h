@@ -51,7 +51,7 @@ typedef struct {
     int64_t         window_ends_ms;
     char            portal_url[CAPTIVE_URL_MAX];
     char            found_hosts[CAPTIVE_HOSTS_MAX];   /* seen in redirects on this uplink */
-    uint16_t        found_ports[CAPTIVE_PORTS_MAX];   /* the same, other than 80 and 443; 0 = free */
+    uint16_t        found_ports[CAPTIVE_PORTS_MAX];   /* the same, 1024 and up only; 0 = free */
     char            extra_hosts[CAPTIVE_HOSTS_MAX];   /* entered by the operator */
 } captive_logic_t;
 

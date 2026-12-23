@@ -475,6 +475,10 @@ static cJSON *captive_to_json(void)
     cJSON_AddNumberToObject(o, "checks",        ci->checks);
     cJSON_AddStringToObject(o, "portal_url",    ci->portal_url);
     cJSON_AddStringToObject(o, "found_hosts",   ci->found_hosts);
+    cJSON *ports = cJSON_AddArrayToObject(o, "found_ports");   /* besides 80 and 443 */
+    for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) {
+        if (ci->found_ports[i]) cJSON_AddItemToArray(ports, cJSON_CreateNumber(ci->found_ports[i]));
+    }
     cJSON_AddStringToObject(o, "extra_hosts",   ci->extra_hosts);
     cJSON_AddStringToObject(o, "probe_url",     ci->probe_url);
     heap_caps_free(ci);

@@ -494,6 +494,7 @@ void captive_portal_get(captive_info_t *out)
     out->checks        = s_checks;
     strlcpy(out->portal_url, s_logic->portal_url, sizeof out->portal_url);
     strlcpy(out->found_hosts, s_logic->found_hosts, sizeof out->found_hosts);
+    memcpy(out->found_ports, s_logic->found_ports, sizeof out->found_ports);
     strlcpy(out->extra_hosts, s_logic->extra_hosts, sizeof out->extra_hosts);
     strlcpy(out->probe_url, s_probe_url, sizeof out->probe_url);
     xSemaphoreGive(s_mux);

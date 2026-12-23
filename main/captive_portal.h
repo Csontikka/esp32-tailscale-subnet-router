@@ -28,6 +28,7 @@ typedef struct {
     uint32_t        checks;        /* checks finished since boot */
     char            portal_url[CAPTIVE_URL_MAX];        /* "" when unknown */
     char            found_hosts[CAPTIVE_HOSTS_MAX];
+    uint16_t        found_ports[CAPTIVE_PORTS_MAX];     /* besides 80 and 443; 0 = free */
     char            extra_hosts[CAPTIVE_HOSTS_MAX];
     char            probe_url[CAPTIVE_PROBE_URL_MAX];   /* "" = built-in probes */
 } captive_info_t;
