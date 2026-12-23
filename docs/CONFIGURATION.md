@@ -241,3 +241,40 @@ snmpget  -v2c -c <community> <device-ip> 1.3.6.1.2.1.99.1.1.1.4.1  # temperature
 | **Firmware update (OTA)** | Manual upload, or polled auto-install window. Optional **beta channel** also offers GitHub pre-releases (off by default = stable releases only). |
 | **Encrypted backup / restore** | Export/import the full config, encrypted with a passphrase. |
 | **Danger zone** | Reboot, factory reset, reset Tailscale identity. |
+
+## Preseeding: a router that comes up configured
+
+`tools/preseed.py` puts the settings into the firmware image, so a router joins
+its Wi-Fi and the tailnet on the first boot, with no setup on the device.
+
+```
+pip install esp-idf-nvs-partition-gen
+python tools/preseed.py settings.json --factory factory-full.bin
+esptool --chip esp32s3 write_flash 0x0 preseeded-full.bin
+```
+
+`factory-full.bin` is the asset of the release. `settings.json`:
+
+```json
+{
+  "wifi_ssid": "HomeNet",
+  "wifi_password": "secret-password",
+  "auth_key": "tskey-auth-...",
+  "login_server": "",
+  "hostname": "esp-router",
+  "advertise_routes": "192.168.1.0/24",
+  "ap_ssid": "ESP32-Router",
+  "ap_password": "another-password"
+}
+```
+
+Only `wifi_ssid` and `auth_key` are required. `login_server` is for Headscale.
+
+- `preseeded-full.bin`, `nvs.bin` and `settings.json` hold the Wi-Fi password and
+  the auth key in plain text. Use a one-time, short-lived auth key and delete
+  the files after flashing.
+- The image carries no admin password: the web UI asks for one the first time
+  it is opened, and until then anyone on the network can set it.
+- Advertised routes still need approval in the admin console, unless the auth
+  key's tags are auto-approved.
+- Flashing at `0x0` replaces every earlier setting on the device.
