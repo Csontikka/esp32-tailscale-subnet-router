@@ -28,6 +28,7 @@ static const char *TAG = "ota";
 #define OTA_REPO_NAME        "esp32-tailscale-subnet-router"
 #define OTA_ASSET_NAME       "firmware.bin"
 #define OTA_HTTP_RX_BUF      2048
+#define OTA_RX_TIMEOUTS_MAX  6      /* in a row, each the server's recv timeout */
 #define OTA_API_JSON_MAX     131072      /* 128 KB: releases/latest ~10 KB, the beta /releases array ~50 KB with
                                           * per_page=5. The release-notes bodies are most of it, so it grows with
                                           * them: 10 releases took 104 KB in 2026-12. A longer answer is cut
@@ -105,9 +106,17 @@ esp_err_t ota_upload_handler(httpd_req_t *req)
     char *buf = malloc(OTA_HTTP_RX_BUF);
     if (!buf) { esp_ota_abort(h); httpd_resp_send_500(req); return ESP_FAIL; }
     int remaining = req->content_len;
+    int timeouts  = 0;
     while (remaining > 0) {
         int want = remaining < OTA_HTTP_RX_BUF ? remaining : OTA_HTTP_RX_BUF;
         int got  = httpd_req_recv(req, buf, want);
+        /* Erasing the partition stalls WiFi for seconds, and the sender's
+         * TCP backs off past the server's receive timeout. Keep waiting. */
+        if (got == HTTPD_SOCK_ERR_TIMEOUT && timeouts < OTA_RX_TIMEOUTS_MAX) {
+            timeouts++;
+            continue;
+        }
+        timeouts = 0;
         if (got <= 0) {
             esp_ota_abort(h);
             free(buf);
