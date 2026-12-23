@@ -44,7 +44,6 @@
 #include "acl.h"
 #include "netif_hooks.h"
 #include "sdlog.h"
-#include "remote_console.h"
 #include "nvs_params.h"
 #include "esp_core_dump.h"
 #include "nvs.h"
@@ -777,11 +776,6 @@ void app_main(void)
         }
         free(why);
     }
-
-    /* Remote TCP REPL on a configurable port (default 2323). Starts the
-     * listener only when previously enabled in NVS — disabled by default
-     * for security. Auth-gated by the shared web_password hash. */
-    remote_console_init();
 
     /* Initialize event group */
     s_wifi_event_group = xEventGroupCreate();
