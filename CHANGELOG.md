@@ -7,7 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Changed
-- **WireGuard encryption takes a quarter less time** (microlink #5, by tburman). ChaCha20 and Poly1305 were rewritten in C to work on 32-bit words: a 1424-byte packet takes 328 µs instead of 436 µs on an ESP32-S3. On a link where the CPU is the limit this is roughly 8% more throughput.
+- **WireGuard encryption takes a third less time** (microlink #5, by tburman). ChaCha20 and Poly1305 were rewritten in C to work on 32-bit words: a 1424-byte packet took 436 µs on an ESP32-S3 and takes 328 µs with that. A further rework of Poly1305, still in C, brings it to 275 µs. On a link where the CPU is the limit this is roughly 12% more throughput.
 
 ### Fixed
 - **Uploading firmware over WiFi no longer stops with "recv failed" when the connection stalls.** Erasing the update partition can stall WiFi for seconds, and the sender's TCP then backs off past the web server's receive timeout. One timeout ended the upload; it now waits through up to six in a row.
