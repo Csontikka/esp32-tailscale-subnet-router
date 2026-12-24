@@ -7,6 +7,7 @@
  * struct; no internal NVS bridging needed.
  */
 
+#include "esp_mac.h"
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
@@ -370,6 +371,15 @@ static esp_err_t tailscale_connect_locked(void)
         microlink_destroy(old);
     }
 
+    /* Local UDP port of WireGuard/DISCO, from the MAC address: devices behind
+     * one NAT must not share it (the NAT keeps a source port for one of them
+     * only), and it stays the same across restarts. Same rule as in
+     * esphome-tailscale. */
+    uint8_t wg_mac[6] = {0};
+    esp_read_mac(wg_mac, ESP_MAC_WIFI_STA);
+    uint32_t wg_h = 2166136261u;
+    for (int i = 0; i < 6; i++) wg_h = (wg_h ^ wg_mac[i]) * 16777619u;
+
     microlink_config_t cfg = {
         .auth_key = tailscale_auth_key,
         .device_name = (tailscale_hostname && tailscale_hostname[0]) ? tailscale_hostname : NULL,
@@ -377,6 +387,7 @@ static esp_err_t tailscale_connect_locked(void)
         .enable_stun = true,
         .enable_disco = true,
         .max_peers = (uint8_t)tailscale_max_peers,
+        .wg_port = (uint16_t)(49152 + wg_h % 16384),
         .wifi_tx_power_dbm = 0,
         .priority_peer_ip = 0,
         .exit_node_ip = tailscale_exit_node_ip,

@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+- **Two devices behind the same NAT no longer collide on one UDP port.** Every router used local port 51820 for WireGuard. A home router keeps that port on the outside for one device only, so a second router, or an ESPHome device with the Tailscale component, could report a symmetric NAT and fall back to the relay. The port is now taken from the MAC address (49152–65535): different per device, the same after every restart. A port-forward for 51820 made by hand no longer matches.
+
 ## [0.1.50] — 2026-12-24
 
 ### Fixed
