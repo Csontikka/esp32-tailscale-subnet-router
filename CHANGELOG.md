@@ -6,6 +6,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.50] — 2026-12-24
+
 ### Fixed
 - **Connections the router starts to a peer in another relay region now work** (#24). A relay region only forwards to clients connected to it, and the router kept one relay connection, to its own region. It now opens a second one to the peer's region when it has to send there, and closes it after 60 seconds without use. While that connection is open it costs about 2 KB of internal RAM.
 - The NAT type is measured again after a reconnect or a change of the public address. It used to keep the first network's answer after roaming to another uplink.
