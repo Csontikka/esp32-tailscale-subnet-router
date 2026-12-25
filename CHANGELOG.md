@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+- **Wi-Fi sign-in: a sign-in page that moves to another port is noticed.** The router followed the portal's redirects once. When a later page of the chain moved, for example from port 2050 to 2060, the old port stayed in the list and the page did not load, not even in a new sign-in window. The redirects are now followed on every check while no window is open, and the ports of a chain read to its end replace the old ones. (#30, thanks @tburman)
+
 ## [0.1.51] — 2026-12-24
 
 ### Fixed
