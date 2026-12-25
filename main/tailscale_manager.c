@@ -341,6 +341,19 @@ const char *tailscale_advertise_routes_effective(void)
     return buf[0] ? buf : NULL;
 }
 
+void tailscale_connect_task(void *pvParameters);
+
+/* microlink replaced the node key because the old one expired, and the running
+ * tunnel still holds the old key: restart the instance (stop, destroy, init,
+ * start), which loads the new key and registers with it. Called from
+ * microlink's coordination task, so the restart is handed to the connect task. */
+static void on_microlink_restart_needed(struct microlink_s *ml, void *user_data)
+{
+    (void)ml; (void)user_data;
+    ESP_LOGW(TAG, "Node key replaced after expiry - restarting the tunnel with the new key");
+    xTaskCreate(tailscale_connect_task, "ts_connect", 4096, NULL, 5, NULL);
+}
+
 static esp_err_t tailscale_connect_locked(void)
 {
     /* A generation, rather than an address, detects allocator reuse after
@@ -413,6 +426,7 @@ static esp_err_t tailscale_connect_locked(void)
         ESP_LOGE(TAG, "microlink_init failed");
         return ESP_FAIL;
     }
+    microlink_set_restart_callback(s_microlink, on_microlink_restart_needed, NULL);
 
     /* Hand the SD flight-recorder the handle so its SNAP line can sample
      * task states + DERP heartbeat age — the wedge-catching signals. */

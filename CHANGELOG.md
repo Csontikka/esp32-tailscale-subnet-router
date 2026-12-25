@@ -6,6 +6,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.53] — 2026-12-25
+
+### Fixed
+- **An expired node key no longer needs a factory reset.** When the key expired, the router offered the same key again on every attempt, also after a new auth key had been entered; only a factory reset got it back. It now replaces the key and registers the new one with the stored auth key, as the official client does, and comes back as the same device with its address and approved routes. If the stored auth key is no longer valid, the log says so, and entering a new one is enough.
+- **Expiry is noticed while running.** The router used to stay "connected" with its peers already gone. It now sees the expiry from the control server's clock and registers again within about a minute; the tunnel restarts with the new key, the device does not reboot.
+
 ## [0.1.52] — 2026-12-25
 
 ### Added
