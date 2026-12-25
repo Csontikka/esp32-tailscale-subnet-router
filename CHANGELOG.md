@@ -6,6 +6,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.52] — 2026-12-25
+
 ### Added
 - **Post-quantum hybrid handshake (experimental, off by default).** Tailscale 1.106 adds an ML-KEM-768 key exchange to the WireGuard handshake between two clients that both support it. With **Post-quantum hybrid handshake** turned on (Tailscale settings) the router does the same with every peer on 1.106 or later, and keeps the standard handshake with older peers. A handshake takes 40–60 ms on the ESP32-S3 in place of about 33 ms, and about 19 KB of memory while it runs. As in the official client there is no fallback: the two ends decide from what the control server says about each other. Headscale needs 0.29.8 or later. Takes effect after a restart. (#23)
 
