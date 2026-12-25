@@ -81,6 +81,15 @@ void captive_logic_probe(captive_logic_t *l, captive_probe_result_t r, const cha
  * by the network's doing. */
 bool captive_logic_add_page(captive_logic_t *l, const char *url);
 
+/* Add a port to a list, newest first. Leaves out 80 and 443, which always
+ * pass, and every other port below 1024. */
+void captive_ports_add(uint16_t ports[CAPTIVE_PORTS_MAX], uint16_t port);
+
+/* Replace the ports by those of a chain of redirects read to its end, so that
+ * a port the portal no longer uses does not stay open. Changes nothing while
+ * the window is open or the uplink is down. */
+void captive_logic_set_ports(captive_logic_t *l, const uint16_t ports[CAPTIVE_PORTS_MAX]);
+
 /* Replace the operator's list. False, changing nothing, if an entry is not a
  * plain host name or IPv4 address, or the list is too long. */
 bool captive_logic_set_extra(captive_logic_t *l, const char *list);

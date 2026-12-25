@@ -192,14 +192,20 @@ void captive_logic_uplink(captive_logic_t *l, bool up)
 
 /* 80 and 443 are always allowed. No other port below 1024 is: a portal must not
  * get SSH or mail let through by naming it in a redirect. */
-static void add_port(captive_logic_t *l, uint16_t port)
+void captive_ports_add(uint16_t ports[CAPTIVE_PORTS_MAX], uint16_t port)
 {
     if (port < 1024) return;
     for (int i = 0; i < CAPTIVE_PORTS_MAX; i++) {
-        if (l->found_ports[i] == port) return;
+        if (ports[i] == port) return;
     }
-    memmove(l->found_ports + 1, l->found_ports, sizeof l->found_ports - sizeof l->found_ports[0]);
-    l->found_ports[0] = port;
+    memmove(ports + 1, ports, (CAPTIVE_PORTS_MAX - 1) * sizeof ports[0]);
+    ports[0] = port;
+}
+
+void captive_logic_set_ports(captive_logic_t *l, const uint16_t ports[CAPTIVE_PORTS_MAX])
+{
+    if (l->state == CAPTIVE_OFFLINE || l->window_open) return;
+    memcpy(l->found_ports, ports, sizeof l->found_ports);
 }
 
 /* The oldest entries make room: some portals make up a new name for every
@@ -215,7 +221,7 @@ bool captive_logic_add_page(captive_logic_t *l, const char *url)
             list_drop_first(l->found_hosts);
         }
     }
-    add_port(l, u.port);
+    captive_ports_add(l->found_ports, u.port);
     return true;
 }
 
