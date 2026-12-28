@@ -2263,6 +2263,7 @@
               <input type="checkbox" id="ts-pq-hybrid"> Post-quantum hybrid handshake (experimental)
             </label>
             <span class="form-hint">Uses the X25519 + ML-KEM-768 WireGuard handshake of Tailscale 1.106 with every peer that supports it. Older peers keep the classic handshake. Needs Tailscale 1.106 or Headscale 0.29.8 or newer on the control side. Takes effect after a restart.</span>
+            <span class="form-hint" id="ts-pq-nopsram" style="display:none; color:var(--warning, #b45309);">This board has no PSRAM. The hybrid handshake takes about 4 KB more internal RAM and has not been tested without PSRAM.</span>
           </div>
         </div>
         <div class="form-footer">
@@ -5506,6 +5507,7 @@
           document.getElementById('ts-accept-routes').checked = !!s.accept_routes;
           document.getElementById('ts-lan-bypass').checked    = !!s.lan_bypass;
           document.getElementById('ts-pq-hybrid').checked     = !!s.pq_hybrid;
+          document.getElementById('ts-pq-nopsram').style.display = (s.psram === false) ? '' : 'none';
           document.getElementById('ts-adv-ap').checked        = (s.advertise_ap !== false);
           document.getElementById('ts-adv-exit').checked      = !!s.advertise_exit_node;
           document.getElementById('ts-adv-exit-state').textContent = s.exit_server_active ? '(active now)' : (s.advertise_exit_node ? '(saved, not active yet)' : '');

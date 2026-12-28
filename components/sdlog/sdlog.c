@@ -309,6 +309,33 @@ static void build_path(const char *name, char *out, size_t out_sz)
     snprintf(out, out_sz, "%s/%.*s", SDLOG_DIR, (int)(SDLOG_NAME_MAX - 1), name);
 }
 
+/* The sequence lives in NVS, the files on the card. After a factory reset, or
+ * with a card that came from another board, the card can hold higher numbers
+ * than the counter: a new file would then sort as the oldest one. Move the
+ * counter past the highest name on the card before every new file. */
+static void sync_seq_with_card(void)
+{
+    DIR *d = opendir(SDLOG_DIR);
+    if (!d) return;
+    uint32_t highest = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_type == DT_DIR) continue;
+        const char *dot = strrchr(e->d_name, '.');
+        if (!dot || strcasecmp(dot, ".LOG") != 0) continue;
+        char *end = NULL;
+        unsigned long v = strtoul(e->d_name, &end, 10);
+        if (end != dot || v == 0 || v >= UINT32_MAX) continue;   /* not one of ours */
+        if ((uint32_t)v > highest) highest = (uint32_t)v;
+    }
+    closedir(d);
+    if (highest >= s_next_seq) {
+        ESP_LOGW(TAG, "card holds log %08u, next sequence was %u: continuing after the card",
+                 (unsigned)highest, (unsigned)s_next_seq);
+        s_next_seq = highest + 1;
+    }
+}
+
 /* Delete the oldest files until at most s_max_files remain. Names sort
  * lexicographically by age (zero-padded seq), so the smallest name is the
  * oldest. One scan per deletion — n is tiny (≤ a few hundred). */
@@ -325,6 +352,8 @@ static void prune_old_files(void)
             const char *dot = strrchr(e->d_name, '.');
             if (!dot || strcasecmp(dot, ".LOG") != 0) continue;
             count++;
+            /* never the file being written */
+            if (s_cur_name[0] && strcasecmp(e->d_name, s_cur_name) == 0) continue;
             if (oldest[0] == '\0' || strcasecmp(e->d_name, oldest) < 0) {
                 strncpy(oldest, e->d_name, sizeof(oldest) - 1);
                 oldest[sizeof(oldest) - 1] = '\0';
@@ -356,6 +385,8 @@ static esp_err_t open_new_file(bool boot, uint32_t boot_count)
         fclose(s_fp);
         s_fp = NULL;
     }
+
+    sync_seq_with_card();
 
     char name[SDLOG_NAME_MAX];
     snprintf(name, sizeof name, "%08u.LOG", (unsigned)s_next_seq);
@@ -448,6 +479,9 @@ static void emit_snap(uint64_t now_ms, uint32_t hb_age_s, uint32_t coord_age_s)
      * ENOMEM proximity signal the SPIRAM figures above completely hide. */
     uint32_t dram_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     uint32_t dram_min  = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    /* Largest contiguous block: a task stack needs one piece, so a fragmented
+     * heap can refuse a 12 KB stack with far more than that free in total. */
+    uint32_t dram_blk  = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
 
     char coord = '-', derp = '-', wg = '-', netio = '-';
     int ml_st = -1, peers = 0, online = 0;
@@ -470,11 +504,11 @@ static void emit_snap(uint64_t now_ms, uint32_t hb_age_s, uint32_t coord_age_s)
 
     char line[256];
     int n = snprintf(line, sizeof line,
-        "SNAP up=%us heap=%u/%uk min=%uk idram=%uk/min%uk | coord=%c derp=%c wg=%c netio=%c | "
+        "SNAP up=%us heap=%u/%uk min=%uk idram=%uk/min%uk/blk%uk | coord=%c derp=%c wg=%c netio=%c | "
         "derp_hb_age=%us coord_age=%us ml=%s peers=%d/%d | dropped=%u\n",
         (unsigned)up, (unsigned)heap_int, (unsigned)(heap_spi / 1024),
         (unsigned)(heap_min / 1024),
-        (unsigned)(dram_free / 1024), (unsigned)(dram_min / 1024),
+        (unsigned)(dram_free / 1024), (unsigned)(dram_min / 1024), (unsigned)(dram_blk / 1024),
         coord, derp, wg, netio,
         (unsigned)hb_age_s, (unsigned)coord_age_s, ml_state_str(ml_st), online, peers,
         (unsigned)atomic_load(&s_dropped));

@@ -6,6 +6,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.54] — 2026-12-28
+
+### Fixed
+- **The SD recorder no longer deletes the log it is writing.** The file number was kept only in the settings, so after a factory reset, or with a card that came from another board, new files got lower numbers than the ones on a full card and were removed as the "oldest" right after they were created; the status page kept counting bytes while the file was already gone. The recorder now continues after the highest number on the card and never removes the file it is writing (#31, reported by NHKirst).
+
+### Added
+- **Low internal RAM is visible.** The `SNAP` line of the SD log also shows the largest free block of internal RAM (`idram=free/min/blk`), and the log warns before the tunnel starts if that block is smaller than the 12 KB a tunnel task needs. A fragmented heap could refuse a task with plenty of memory free in total, and nothing pointed at memory (#32).
+- **Warning for the hybrid handshake without PSRAM.** With the post-quantum switch on and no PSRAM on the board, the log and the Tailscale page say that it takes about 4 KB more internal RAM and is untested there (#32).
+
 ## [0.1.53] — 2026-12-25
 
 ### Fixed

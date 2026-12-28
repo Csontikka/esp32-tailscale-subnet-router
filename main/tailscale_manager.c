@@ -24,6 +24,8 @@
 #include "tailscale_config.h"
 #include "nvs_params.h"
 #include "esp_sntp.h"
+#include "esp_heap_caps.h"
+#include "esp_psram.h"
 
 /* Local helper: load a string from NVS, defaulting to an empty heap
  * buffer when the key isn't there. Other modules assume non-NULL. */
@@ -343,6 +345,9 @@ const char *tailscale_advertise_routes_effective(void)
 
 void tailscale_connect_task(void *pvParameters);
 
+/* Largest stack a microlink task asks for (coord; wg_mgr with the hybrid handshake). */
+#define TAILSCALE_MIN_INTERNAL_BLOCK (12 * 1024)
+
 /* microlink replaced the node key because the old one expired, and the running
  * tunnel still holds the old key: restart the instance (stop, destroy, init,
  * start), which loads the new key and registers with it. Called from
@@ -431,6 +436,21 @@ static esp_err_t tailscale_connect_locked(void)
     /* Hand the SD flight-recorder the handle so its SNAP line can sample
      * task states + DERP heartbeat age — the wedge-catching signals. */
     sdlog_set_microlink(s_microlink);
+
+    /* The tunnel tasks take their stacks from internal RAM, each in one piece
+     * (up to 12 KB). Say so when that will not fit: the failure itself only
+     * reports that a task could not be created. */
+    size_t int_blk = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    if (int_blk < TAILSCALE_MIN_INTERNAL_BLOCK) {
+        ESP_LOGW(TAG, "Low internal RAM: largest free block is %u bytes (%u free in total); "
+                      "the tunnel tasks need up to %u in one piece and may fail to start",
+                 (unsigned)int_blk, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)TAILSCALE_MIN_INTERNAL_BLOCK);
+    }
+    if (tailscale_pq_hybrid && esp_psram_get_size() == 0) {
+        ESP_LOGW(TAG, "Post-quantum hybrid handshake is on, but this board has no PSRAM: "
+                      "it takes about 4 KB more internal RAM and is untested without PSRAM");
+    }
 
     esp_err_t err = microlink_start(s_microlink);
     if (err != ESP_OK) {
