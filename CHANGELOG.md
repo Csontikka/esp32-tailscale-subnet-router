@@ -6,6 +6,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.55] — 2026-12-31
+
+### Fixed
+- **The hybrid handshake no longer uses up PSRAM.** With the post-quantum switch on, every handshake that the other side started left 1184 bytes allocated, about 1.2 KB every two minutes per hybrid peer. After several days the PSRAM would have run out. Affects 0.1.52 to 0.1.54, only with the switch on.
+- **Single-core chips no longer stop at start (microlink).** Three tasks were pinned to core 1, which does not exist on the ESP32-C3 or C6. They run on core 0 there. Nothing changes on the ESP32-S3. Not tested on a single-core board (#34).
+
+### Added
+- **Build option for the tunnel task stacks in PSRAM (microlink, off by default).** `ML_TASK_STACKS_IN_PSRAM` moves the stacks of the five tunnel tasks to PSRAM, which frees about 47 KB of internal RAM. This firmware is built with it off. Contributed by NHKirst (#34).
+
+### Changed
+- **The microlink README says what is tested.** Boards without PSRAM are listed as a known limit: the map buffers do not fit into internal RAM there (#34).
+
 ## [0.1.54] — 2026-12-28
 
 ### Fixed
